@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: motoses-telsiz
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run extract-wasm
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
