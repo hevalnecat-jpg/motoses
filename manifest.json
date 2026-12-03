@@ -1,0 +1,19 @@
+{
+  "name": "MotoSes — Grup Sürüş Telsizi",
+  "short_name": "MotoSes",
+  "description": "Motosiklet grup sürüşleri için çift yönlü AI (RNNoise) ses filtreli, kurulumsuz grup telsizi.",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b0d10",
+  "theme_color": "#0b0d10",
+  "lang": "tr",
+  "icons": [
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
