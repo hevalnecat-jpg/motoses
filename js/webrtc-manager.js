@@ -133,9 +133,17 @@ export class MotoWebRTCManager {
     }
   }
 
-  async connectAndJoin({ roomCode, name, pin, profile, aiOutgoing, muted, localStream }) {
+  async connectAndJoin({ roomCode, name, pin, profile, aiOutgoing, muted, trackingActive, localStream }) {
     this.intentionalLeave = false;
-    this.joinParams = { roomCode, name, pin, profile, aiOutgoing, muted };
+    this.joinParams = {
+      roomCode,
+      name,
+      pin,
+      profile,
+      aiOutgoing,
+      muted,
+      trackingActive: trackingActive !== false
+    };
     this.localStream = localStream;
 
     await this.detectBackendAndIceConfig();
@@ -162,7 +170,13 @@ export class MotoWebRTCManager {
       }
       if (msg.type === 'leader-sync') {
         if (this.callbacks.onLeaderSync) {
-          this.callbacks.onLeaderSync(msg.leaderId);
+          this.callbacks.onLeaderSync(msg.leaderId, msg.leaderName);
+        }
+        return;
+      }
+      if (msg.type === 'request-gps-sync') {
+        if (this.callbacks.onRequestGpsSync) {
+          this.callbacks.onRequestGpsSync(msg.targetId);
         }
         return;
       }
@@ -175,7 +189,8 @@ export class MotoWebRTCManager {
       pin: this.joinParams.pin || '',
       profile: this.joinParams.profile || 'standard',
       aiOutgoing: this.joinParams.aiOutgoing !== false,
-      muted: Boolean(this.joinParams.muted)
+      muted: Boolean(this.joinParams.muted),
+      trackingActive: this.joinParams.trackingActive !== false
     });
   }
 
@@ -202,7 +217,8 @@ export class MotoWebRTCManager {
         pin: this.joinParams.pin || '',
         profile: this.joinParams.profile || 'standard',
         aiOutgoing: this.joinParams.aiOutgoing !== false,
-        muted: Boolean(this.joinParams.muted)
+        muted: Boolean(this.joinParams.muted),
+        trackingActive: this.joinParams.trackingActive !== false
       });
 
       this.pingTimer = setInterval(() => {
@@ -266,8 +282,9 @@ export class MotoWebRTCManager {
 
       case 'peer-joined': {
         if (msg.peer && msg.peer.id !== this.selfId) {
-          if (this.callbacks.onPeerJoined) this.callbacks.onPeerJoined(msg.peer);
+          if (this.callbacks.onPeerJoined) this.callbacks.onPeerJoined(msg.peer, msg.leaderId);
           this._ensurePeerConnection(msg.peer);
+          if (this.callbacks.onRequestGpsSync) this.callbacks.onRequestGpsSync(msg.peer.id);
         }
         break;
       }
@@ -289,6 +306,29 @@ export class MotoWebRTCManager {
           peer.info.aiOutgoing = msg.aiOutgoing;
         }
         if (this.callbacks.onPeerState) this.callbacks.onPeerState(msg);
+        break;
+      }
+
+      case 'convoy-gps': {
+        if (msg.peerId && msg.peerId !== this.selfId) {
+          if (this.callbacks.onPeerGps) this.callbacks.onPeerGps(msg);
+        }
+        break;
+      }
+
+      case 'convoy-tracking': {
+        if (msg.peerId && msg.peerId !== this.selfId) {
+          if (this.callbacks.onPeerTracking) {
+            this.callbacks.onPeerTracking(msg.peerId, Boolean(msg.trackingActive));
+          }
+        }
+        break;
+      }
+
+      case 'leader-changed': {
+        if (msg.leaderId && this.callbacks.onLeaderSync) {
+          this.callbacks.onLeaderSync(msg.leaderId, msg.leaderName);
+        }
         break;
       }
 
@@ -477,6 +517,42 @@ export class MotoWebRTCManager {
       this.mqtt.sendPeerState(state);
     } else {
       this._sendWs({ type: 'peer-state', ...state });
+    }
+  }
+
+  sendConvoyGps(sample) {
+    if (!sample || typeof sample.lat !== 'number' || typeof sample.lon !== 'number') return;
+    if (this.joinParams) this.joinParams.trackingActive = true;
+    if (this.transportMode === 'mqtt' && this.mqtt) {
+      this.mqtt.sendConvoyGps(sample);
+    } else {
+      this._sendWs({
+        type: 'convoy-gps',
+        lat: Number(sample.lat.toFixed(7)),
+        lon: Number(sample.lon.toFixed(7)),
+        accuracy: Math.round(sample.accuracy || 10),
+        speed: typeof sample.speedMps === 'number' ? Number(sample.speedMps.toFixed(2)) : null,
+        heading: typeof sample.headingDeg === 'number' ? Math.round(sample.headingDeg) : null,
+        ts: sample.ts || Date.now()
+      });
+    }
+  }
+
+  sendConvoyTracking(trackingActive) {
+    const active = Boolean(trackingActive);
+    if (this.joinParams) this.joinParams.trackingActive = active;
+    if (this.transportMode === 'mqtt' && this.mqtt) {
+      this.mqtt.sendConvoyTracking(active);
+    } else {
+      this._sendWs({ type: 'convoy-tracking', trackingActive: active });
+    }
+  }
+
+  assignLeader(targetId, leaderName = '') {
+    if (this.transportMode === 'mqtt' && this.mqtt) {
+      this.mqtt.assignLeader(targetId, leaderName);
+    } else {
+      this._sendWs({ type: 'leader-changed', leaderId: targetId, leaderName });
     }
   }
 
