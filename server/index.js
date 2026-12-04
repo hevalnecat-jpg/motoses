@@ -85,6 +85,8 @@ function serializePeer(peer) {
     muted: peer.muted,
     profile: peer.profile,
     aiOutgoing: peer.aiOutgoing,
+    trackingActive: peer.trackingActive,
+    lastGps: peer.lastGps,
     joinedAt: peer.joinedAt
   };
 }
@@ -137,6 +139,7 @@ app.get('/api/health', (_req, res) => {
   for (const room of rooms.values()) totalPeers += room.peers.size;
   res.json({
     ok: true,
+    version: '2.0.0',
     rooms: rooms.size,
     peers: totalPeers,
     uptimeSec: Math.floor(process.uptime())
@@ -267,6 +270,8 @@ wss.on('connection', (ws) => {
           muted: Boolean(msg.muted),
           profile,
           aiOutgoing: msg.aiOutgoing !== false,
+          trackingActive: msg.trackingActive !== false,
+          lastGps: null,
           joinedAt: Date.now()
         };
 
@@ -280,6 +285,7 @@ wss.on('connection', (ws) => {
           roomCode: code,
           requiresPin: Boolean(room.pin),
           isLeader,
+          leaderId: room.leaderId,
           peers: existingPeers
         });
 
@@ -287,6 +293,7 @@ wss.on('connection', (ws) => {
           room,
           {
             type: 'peer-joined',
+            leaderId: room.leaderId,
             peer: serializePeer(peer)
           },
           clientId
@@ -326,6 +333,73 @@ wss.on('connection', (ws) => {
           },
           clientId
         );
+        break;
+      }
+
+      case 'convoy-gps': {
+        if (!currentRoomCode) return;
+        const room = rooms.get(currentRoomCode);
+        if (!room) return;
+        const peer = room.peers.get(clientId);
+        if (!peer || typeof msg.lat !== 'number' || typeof msg.lon !== 'number') return;
+
+        const gpsPacket = {
+          type: 'convoy-gps',
+          peerId: clientId,
+          name: peer.name,
+          lat: msg.lat,
+          lon: msg.lon,
+          accuracy: typeof msg.accuracy === 'number' ? msg.accuracy : 12,
+          speed: typeof msg.speed === 'number' ? msg.speed : null,
+          heading: typeof msg.heading === 'number' ? msg.heading : null,
+          ts: typeof msg.ts === 'number' ? msg.ts : Date.now()
+        };
+        peer.lastGps = gpsPacket;
+        peer.trackingActive = true;
+
+        broadcastRoom(room, gpsPacket, clientId);
+        break;
+      }
+
+      case 'convoy-tracking': {
+        if (!currentRoomCode) return;
+        const room = rooms.get(currentRoomCode);
+        if (!room) return;
+        const peer = room.peers.get(clientId);
+        if (!peer) return;
+
+        peer.trackingActive = Boolean(msg.trackingActive);
+        if (!peer.trackingActive) peer.lastGps = null;
+
+        broadcastRoom(
+          room,
+          {
+            type: 'convoy-tracking',
+            peerId: clientId,
+            trackingActive: peer.trackingActive
+          },
+          clientId
+        );
+        break;
+      }
+
+      case 'leader-changed': {
+        if (!currentRoomCode || !msg.leaderId) return;
+        const room = rooms.get(currentRoomCode);
+        if (!room || room.leaderId !== clientId) return;
+        const target = room.peers.get(msg.leaderId);
+        if (!target) return;
+
+        for (const p of room.peers.values()) {
+          p.isLeader = p.id === target.id;
+        }
+        room.leaderId = target.id;
+
+        broadcastRoom(room, {
+          type: 'leader-changed',
+          leaderId: target.id,
+          leaderName: target.name
+        });
         break;
       }
 
