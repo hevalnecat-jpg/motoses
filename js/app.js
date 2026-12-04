@@ -1,6 +1,11 @@
 import { MotoAudioEngine, HELMET_PROFILES } from './audio-engine.js';
 import { MotoWebRTCManager } from './webrtc-manager.js';
 import { WakeLockManager } from './wake-lock.js';
+import {
+  ConvoyEngine,
+  ConvoyMapView,
+  ConvoySimulator
+} from './convoy/index.js';
 
 // ---------- DOM Elements ----------
 const els = {
@@ -16,11 +21,13 @@ const els = {
   roomPinInput: document.getElementById('room-pin-input'),
   randomFreqBtn: document.getElementById('random-freq-btn'),
   lobbyProfileGrid: document.getElementById('lobby-profile-grid'),
+  lobbyTrackingGrid: document.getElementById('lobby-tracking-grid'),
   joinBtn: document.getElementById('join-btn'),
   joinBtnText: document.getElementById('join-btn-text'),
   openLabLobbyBtn: document.getElementById('open-lab-lobby-btn'),
+  startConvoyDemoBtn: document.getElementById('start-convoy-demo-btn'),
 
-  // Cockpit Top Bar
+  // Cockpit Top Bar & Switcher
   connDot: document.getElementById('conn-dot'),
   cockpitFreq: document.getElementById('cockpit-freq'),
   connStatusText: document.getElementById('conn-status-text'),
@@ -31,20 +38,34 @@ const els = {
   settingsBtn: document.getElementById('settings-btn'),
   leaveBtn: document.getElementById('leave-btn'),
 
-  // Active Speaker & Telemetry
+  cockpitMainTabs: document.getElementById('cockpit-main-tabs'),
+  tabBtnVoice: document.getElementById('tab-btn-voice'),
+  tabBtnConvoy: document.getElementById('tab-btn-convoy'),
+  tabConvoyPill: document.getElementById('tab-convoy-pill'),
+  voicePane: document.getElementById('voice-pane'),
+  convoyPane: document.getElementById('convoy-pane'),
+
+  // Voice Pane: Active Speaker & Telemetry
   activeSpeakerName: document.getElementById('active-speaker-name'),
   voiceMeterBars: document.getElementById('voice-meter-bars'),
   metricVad: document.getElementById('metric-vad'),
   metricReduction: document.getElementById('metric-reduction'),
   metricGate: document.getElementById('metric-gate'),
 
-  // Mode & Talk Pad
+  // Voice Pane: Mode & Talk Pad
   modeTabs: document.getElementById('mode-tabs'),
   talkPad: document.getElementById('talk-pad'),
   talkPadTitle: document.getElementById('talk-pad-title'),
   talkPadSub: document.getElementById('talk-pad-sub'),
 
-  // AI & Profile Controls
+  // Voice Pane: Quick Convoy Bar
+  vcqDot: document.getElementById('vcq-dot'),
+  vcqTitle: document.getElementById('vcq-title'),
+  vcqSub: document.getElementById('vcq-sub'),
+  vcqToggleBtn: document.getElementById('vcq-toggle-btn'),
+  vcqOpenMapBtn: document.getElementById('vcq-open-map-btn'),
+
+  // Voice Pane: AI & Profile Controls
   toggleAiOut: document.getElementById('toggle-ai-out'),
   aiOutState: document.getElementById('ai-out-state'),
   toggleAiIn: document.getElementById('toggle-ai-in'),
@@ -52,6 +73,43 @@ const els = {
   cockpitProfilePills: document.getElementById('cockpit-profile-pills'),
   openLabCockpitBtn: document.getElementById('open-lab-cockpit-btn'),
   ridersList: document.getElementById('riders-list'),
+
+  // Convoy Pane: Voice Mini-Bar & Master Active/Passive Switch
+  mvbSpeakerName: document.getElementById('mvb-speaker-name'),
+  mvbTalkBtn: document.getElementById('mvb-talk-btn'),
+  mvbTalkLabel: document.getElementById('mvb-talk-label'),
+  trackingMasterToggle: document.getElementById('tracking-master-toggle'),
+  masterToggleTitle: document.getElementById('master-toggle-title'),
+  masterToggleSub: document.getElementById('master-toggle-sub'),
+
+  // Convoy Pane: KPI Strip
+  kpiLeaderName: document.getElementById('kpi-leader-name'),
+  kpiLeaderSub: document.getElementById('kpi-leader-sub'),
+  kpiTailName: document.getElementById('kpi-tail-name'),
+  kpiTailSub: document.getElementById('kpi-tail-sub'),
+  kpiSpanDist: document.getElementById('kpi-span-dist'),
+  kpiSpanStatus: document.getElementById('kpi-span-status'),
+
+  // Convoy Pane: Map & Controls
+  convoyMapCard: document.getElementById('convoy-map-card'),
+  convoyMapCanvas: document.getElementById('convoy-map-canvas'),
+  mapCamPills: document.getElementById('map-cam-pills'),
+  cockpitSimToggleBtn: document.getElementById('cockpit-sim-toggle-btn'),
+  mapFullscreenBtn: document.getElementById('map-fullscreen-btn'),
+  mapFullscreenLabel: document.getElementById('map-fullscreen-label'),
+  mapZoomInBtn: document.getElementById('map-zoom-in-btn'),
+  mapZoomOutBtn: document.getElementById('map-zoom-out-btn'),
+  mapPassiveBanner: document.getElementById('map-passive-banner'),
+  bannerActivateBtn: document.getElementById('banner-activate-btn'),
+
+  // Convoy Pane: Simulator, 1D Axis & Sorted Distance List
+  simControlCard: document.getElementById('sim-control-card'),
+  simStopBtn: document.getElementById('sim-stop-btn'),
+  simScenarioGrid: document.getElementById('sim-scenario-grid'),
+  axisCardBadge: document.getElementById('axis-card-badge'),
+  linearAxisContainer: document.getElementById('linear-axis-container'),
+  filterStatPill: document.getElementById('filter-stat-pill'),
+  distanceList: document.getElementById('distance-list'),
 
   // Lab Modal
   labModal: document.getElementById('lab-modal'),
@@ -84,11 +142,13 @@ const els = {
   toast: document.getElementById('toast')
 };
 
-// ---------- Application State ----------
+// ---------- Unified Application State ----------
 const state = {
   inRoom: false,
+  cockpitTab: 'voice', // 'voice' | 'convoy'
   labOpen: false,
   labStandaloneMic: false,
+  micAvailable: false,
   selfId: null,
   selfName: '',
   roomCode: '',
@@ -105,7 +165,17 @@ const state = {
   gateEnabled: true,
   rogerBeep: true,
   wakeLockActive: false,
-  peers: new Map() // peerId -> { id, name, isLeader, speaking, muted, localMuted, localVolume, localAi, connState, vad, level }
+
+  // Phase 2 Convoy State
+  trackingActive: true,
+  hasHardwareGpsFix: false,
+  geoPermissionError: '',
+  watchId: null,
+  lastGpsBroadcastAt: 0,
+  mapFullscreen: false,
+  convoyUiTimer: null,
+
+  peers: new Map()
 };
 
 let toastTimer = null;
@@ -120,6 +190,21 @@ function haptic(ms = 20) {
   if (navigator.vibrate) {
     try { navigator.vibrate(ms); } catch {}
   }
+}
+
+function escapeHtml(str) {
+  return String(str || '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  }[c]));
+}
+
+function compactCallsign(name, isSelf = false) {
+  const base = String(name || 'Sürücü').split('·')[0].trim();
+  return isSelf ? `${base} (Sen)` : base;
 }
 
 function generateRandomFrequency() {
@@ -168,11 +253,31 @@ function updateMeterBars(level01, colorMode = 'idle') {
   }
 }
 
-// ---------- Core Engines ----------
+// ---------- Core Engines (Audio + WakeLock + Convoy + WebRTC) ----------
+
 const wakeLock = new WakeLockManager(({ active }) => {
   state.wakeLockActive = active;
   els.wakelockBtn.classList.toggle('wakelock-on', active);
   els.wakelockBtn.title = active ? 'Ekran Açık Tutuluyor' : 'Ekranı Açık Tut';
+});
+
+let mapView = null;
+
+const convoyEngine = new ConvoyEngine({
+  onChange(snapshot) {
+    if (state.inRoom) {
+      renderConvoyUI(snapshot);
+    }
+  }
+});
+
+const convoySimulator = new ConvoySimulator(convoyEngine, {
+  onSpikeEvent(ev) {
+    if (mapView && ev.rejected) {
+      mapView.flashRejectedSpike(ev);
+      showToast(`GPS sıçraması (+135 m) filtrelendi · ${ev.riderName}`, 2600);
+    }
+  }
 });
 
 const audioEngine = new MotoAudioEngine({
@@ -195,7 +300,6 @@ const audioEngine = new MotoAudioEngine({
         const norm = Math.max(0, Math.min(1, (t.outputDb + 50) / 40));
         updateMeterBars(norm, 'self');
       } else {
-        // Show remote speaker level if someone else is speaking
         let maxRemote = 0;
         for (const p of state.peers.values()) {
           if (p.speaking && p.level > maxRemote) maxRemote = p.level;
@@ -275,6 +379,19 @@ const webrtc = new MotoWebRTCManager({
     state.isLeader = msg.isLeader;
     state.peers.clear();
 
+    convoyEngine.setSelfIdentity({
+      id: msg.selfId,
+      name: state.selfName,
+      joinedAt: Date.now(),
+      trackingActive: state.trackingActive
+    });
+
+    const initialLeaderId =
+      msg.leaderId || (msg.isLeader ? msg.selfId : msg.peers?.find((p) => p.isLeader)?.id) || msg.selfId;
+    if (!convoySimulator.active) {
+      convoyEngine.setLeaderId(initialLeaderId);
+    }
+
     for (const p of msg.peers || []) {
       state.peers.set(p.id, {
         ...p,
@@ -285,6 +402,18 @@ const webrtc = new MotoWebRTCManager({
         connState: 'connecting',
         level: 0
       });
+
+      convoyEngine.upsertRider({
+        id: p.id,
+        name: p.name,
+        isSelf: false,
+        joinedAt: p.joinedAt,
+        trackingActive: p.trackingActive !== false
+      });
+
+      if (p.lastGps && p.trackingActive !== false) {
+        convoyEngine.ingestGps(p.id, p.lastGps);
+      }
     }
 
     els.cockpitFreq.textContent = state.roomCode;
@@ -292,24 +421,30 @@ const webrtc = new MotoWebRTCManager({
     updateRiderCount();
     renderRidersList();
     updateActiveSpeakerUI();
+    renderConvoyUI(convoyEngine.getSnapshot());
     audioEngine.playBeep('join');
 
-    // Update URL cleanly without reloading (subpath-safe for GitHub Pages)
     try {
       const basePath = location.pathname.replace(/\/kanal\/[^/]+$/i, '/');
       history.replaceState(null, '', `${basePath}?kanal=${encodeURIComponent(state.roomCode)}`);
     } catch {}
   },
 
-  onLeaderSync(leaderId) {
+  onLeaderSync(leaderId, leaderName) {
     state.isLeader = leaderId === state.selfId;
     for (const peer of state.peers.values()) {
       peer.isLeader = peer.id === leaderId;
     }
+    if (!convoySimulator.active) {
+      convoyEngine.setLeaderId(leaderId);
+      if (leaderName) {
+        showToast(`Yeni Sürüş Lideri: ${leaderName}`);
+      }
+    }
     renderRidersList();
   },
 
-  onPeerJoined(peer) {
+  onPeerJoined(peer, leaderId) {
     state.peers.set(peer.id, {
       ...peer,
       localMuted: false,
@@ -319,6 +454,18 @@ const webrtc = new MotoWebRTCManager({
       connState: 'connecting',
       level: 0
     });
+
+    convoyEngine.upsertRider({
+      id: peer.id,
+      name: peer.name,
+      isSelf: false,
+      joinedAt: peer.joinedAt,
+      trackingActive: peer.trackingActive !== false
+    });
+    if (leaderId && !convoySimulator.active) {
+      convoyEngine.setLeaderId(leaderId);
+    }
+
     updateRiderCount();
     renderRidersList();
     audioEngine.playBeep('join');
@@ -329,6 +476,7 @@ const webrtc = new MotoWebRTCManager({
     const leaving = state.peers.get(peerId);
     audioEngine.detachRemotePeer(peerId);
     state.peers.delete(peerId);
+    convoyEngine.removeRider(peerId);
 
     if (newLeaderId) {
       if (newLeaderId === state.selfId) {
@@ -337,6 +485,9 @@ const webrtc = new MotoWebRTCManager({
       } else {
         const nl = state.peers.get(newLeaderId);
         if (nl) nl.isLeader = true;
+      }
+      if (!convoySimulator.active) {
+        convoyEngine.setLeaderId(newLeaderId);
       }
     }
 
@@ -358,6 +509,43 @@ const webrtc = new MotoWebRTCManager({
     if (typeof msg.aiOutgoing === 'boolean') peer.aiOutgoing = msg.aiOutgoing;
     updateActiveSpeakerUI();
     renderRidersList();
+  },
+
+  onPeerGps(pkt) {
+    convoyEngine.upsertRider({
+      id: pkt.peerId,
+      name: pkt.name,
+      isSelf: false,
+      trackingActive: true
+    });
+    convoyEngine.ingestGps(pkt.peerId, {
+      lat: pkt.lat,
+      lon: pkt.lon,
+      accuracy: pkt.accuracy,
+      speed: pkt.speed,
+      heading: pkt.heading,
+      ts: pkt.ts
+    });
+  },
+
+  onPeerTracking(peerId, trackingActive) {
+    const peer = state.peers.get(peerId);
+    convoyEngine.setRiderTrackingActive(peerId, trackingActive);
+    if (peer) {
+      showToast(
+        trackingActive
+          ? `${peer.name} harita konumunu açtı`
+          : `${peer.name} harita konumunu pasif yaptı`
+      );
+    }
+  },
+
+  onRequestGpsSync() {
+    if (!state.trackingActive) return;
+    const selfEntry = convoyEngine.riders.get(convoyEngine.selfId);
+    if (selfEntry && selfEntry.lastFiltered) {
+      webrtc.sendConvoyGps(selfEntry.lastFiltered);
+    }
   },
 
   async onRemoteStream(peerId, stream) {
@@ -397,10 +585,169 @@ const webrtc = new MotoWebRTCManager({
   }
 });
 
-// ---------- UI Rendering ----------
+// ---------- Phase 2 Hardware GNSS Watcher (iPhone Safari & Android Chrome) ----------
+
+function startHardwareGpsWatch() {
+  stopHardwareGpsWatch();
+  state.geoPermissionError = '';
+
+  if (!('geolocation' in navigator)) {
+    state.geoPermissionError = 'Tarayıcı GPS desteklemiyor';
+    renderConvoyUI(convoyEngine.getSnapshot());
+    return;
+  }
+
+  try {
+    state.watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        if (!state.trackingActive) return;
+        state.hasHardwareGpsFix = true;
+        state.geoPermissionError = '';
+
+        if (convoySimulator.active && convoySimulator.driveSelfToo) {
+          return;
+        }
+
+        const c = pos.coords;
+        const filtered = convoyEngine.ingestGps(convoyEngine.selfId, {
+          lat: c.latitude,
+          lon: c.longitude,
+          accuracy: c.accuracy,
+          speed: c.speed,
+          heading: c.heading,
+          ts: pos.timestamp || Date.now()
+        });
+
+        const now = Date.now();
+        if (filtered && state.inRoom && now - state.lastGpsBroadcastAt >= 850) {
+          state.lastGpsBroadcastAt = now;
+          webrtc.sendConvoyGps(filtered);
+        }
+      },
+      (err) => {
+        if (err.code === 1) {
+          state.geoPermissionError = 'Konum izni kapalı (Tarayıcıdan izin verin)';
+          if (!convoySimulator.active) {
+            // Gracefully pause location tracking without interrupting voice intercom
+            state.trackingActive = false;
+            convoyEngine.setRiderTrackingActive(convoyEngine.selfId, false);
+            if (state.inRoom) webrtc.sendConvoyTracking(false);
+            showToast('Konum izni kapalı · Konvoy takibi Pasif moda alındı', 3400);
+          }
+        } else if (err.code === 2) {
+          state.geoPermissionError = 'Uydu sinyali aranıyor...';
+        } else {
+          state.geoPermissionError = 'GPS yanıtı bekleniyor...';
+        }
+        renderConvoyUI(convoyEngine.getSnapshot());
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 1000,
+        timeout: 12000
+      }
+    );
+  } catch {
+    state.geoPermissionError = 'GPS başlatılamadı';
+  }
+}
+
+function stopHardwareGpsWatch() {
+  if (state.watchId !== null && 'geolocation' in navigator) {
+    try {
+      navigator.geolocation.clearWatch(state.watchId);
+    } catch {}
+    state.watchId = null;
+  }
+  state.hasHardwareGpsFix = false;
+}
+
+function setSelfTrackingActive(nextActive, announce = true) {
+  state.trackingActive = Boolean(nextActive);
+  localStorage.setItem('motoses_tracking', state.trackingActive ? '1' : '0');
+  syncLobbyTrackingButtons(state.trackingActive);
+  haptic(22);
+
+  if (state.trackingActive) {
+    convoyEngine.setRiderTrackingActive(convoyEngine.selfId, true);
+    if (convoySimulator.active) {
+      convoySimulator.driveSelfToo = true;
+      convoySimulator._step(0.2, false);
+    } else if (state.inRoom) {
+      startHardwareGpsWatch();
+    }
+    if (state.inRoom) {
+      webrtc.sendConvoyTracking(true);
+    }
+    if (announce) showToast('Konvoy konum takibi AKTİF edildi');
+  } else {
+    stopHardwareGpsWatch();
+    if (convoySimulator.active) {
+      convoySimulator.driveSelfToo = false;
+    }
+    convoyEngine.setRiderTrackingActive(convoyEngine.selfId, false);
+    if (state.inRoom) {
+      webrtc.sendConvoyTracking(false);
+    }
+    if (announce) showToast('Konvoy konum takibi PASİF · GPS durduruldu');
+  }
+
+  renderConvoyUI(convoyEngine.getSnapshot());
+  renderRidersList();
+}
+
+function syncLobbyTrackingButtons(isActive) {
+  for (const btn of els.lobbyTrackingGrid.querySelectorAll('[data-tracking]')) {
+    btn.classList.toggle('active', (btn.dataset.tracking === 'active') === isActive);
+  }
+}
+
+// ---------- Cockpit Tab Switching (Telsiz <-> Konvoy Haritası) ----------
+
+function switchCockpitTab(tabId) {
+  state.cockpitTab = tabId === 'convoy' ? 'convoy' : 'voice';
+  const isMap = state.cockpitTab === 'convoy';
+
+  els.tabBtnVoice.classList.toggle('active', !isMap);
+  els.tabBtnVoice.setAttribute('aria-selected', String(!isMap));
+  els.tabBtnConvoy.classList.toggle('active', isMap);
+  els.tabBtnConvoy.setAttribute('aria-selected', String(isMap));
+
+  els.voicePane.classList.toggle('hidden', isMap);
+  els.convoyPane.classList.toggle('hidden', !isMap);
+
+  if (isMap) {
+    ensureMapInitialized();
+    setTimeout(() => {
+      if (mapView) {
+        mapView.invalidateSize();
+        const snap = convoyEngine.getSnapshot();
+        mapView.renderSnapshot(snap);
+        mapView.setCameraMode(mapView.cameraMode, true);
+      }
+    }, 60);
+  }
+}
+
+function ensureMapInitialized() {
+  if (mapView) return;
+  mapView = new ConvoyMapView(els.convoyMapCanvas, {
+    onCameraModeChange(mode) {
+      for (const btn of els.mapCamPills.querySelectorAll('.map-hud-btn')) {
+        btn.classList.toggle('active', btn.dataset.cam === mode);
+      }
+    },
+    onRiderSelect(riderId) {
+      mapView.focusRider(riderId);
+    }
+  });
+}
+
+// ---------- UI Rendering (Voice + Convoy) ----------
 
 function updateRiderCount() {
-  const total = state.peers.size + 1;
+  const simExtra = convoySimulator.active ? 5 : 0;
+  const total = state.peers.size + 1 + simExtra;
   els.riderCountText.textContent = `${total} sürücü`;
 }
 
@@ -416,24 +763,47 @@ function updateActiveSpeakerUI() {
   }
 
   els.activeSpeakerName.classList.remove('active-self', 'active-remote');
+  els.mvbSpeakerName.classList.remove('active-self', 'active-remote');
+
+  let text = '';
+  let cls = '';
   if (talkingNames.length === 0) {
-    els.activeSpeakerName.textContent = state.muted ? 'Mikrofonun Kapalı · Dinliyor' : 'Kanal Sessiz · Dinliyor';
+    text = state.muted ? 'Mikrofonun Kapalı · Dinliyor' : 'Kanal Sessiz · Dinliyor';
   } else if (state.transmitting && !state.muted && talkingNames.length === 1) {
-    els.activeSpeakerName.textContent = talkingNames[0];
-    els.activeSpeakerName.classList.add('active-self');
+    text = talkingNames[0];
+    cls = 'active-self';
   } else {
-    els.activeSpeakerName.textContent = talkingNames.join(' · ');
-    els.activeSpeakerName.classList.add('active-remote');
+    text = talkingNames.join(' · ');
+    cls = 'active-remote';
+  }
+
+  els.activeSpeakerName.textContent = text;
+  els.mvbSpeakerName.textContent = text;
+  if (cls) {
+    els.activeSpeakerName.classList.add(cls);
+    els.mvbSpeakerName.classList.add(cls);
   }
 }
 
 function updateTalkPadUI() {
   els.talkPad.classList.remove('transmitting', 'muted');
+  els.mvbTalkBtn.classList.remove('transmitting', 'muted');
+
+  if (!state.micAvailable) {
+    els.talkPad.classList.add('muted');
+    els.talkPadTitle.textContent = 'DİNLEYİCİ MODU';
+    els.talkPadSub.textContent = 'Mikrofon izni yok · Gelen ses ve konvoy haritası aktif';
+    els.mvbTalkBtn.classList.add('muted');
+    els.mvbTalkLabel.textContent = 'Dinleyici';
+    return;
+  }
 
   if (state.muted) {
     els.talkPad.classList.add('muted');
     els.talkPadTitle.textContent = 'MİKROFON KAPALI';
     els.talkPadSub.textContent = 'Mikrofonu tekrar açmak için dokun';
+    els.mvbTalkBtn.classList.add('muted');
+    els.mvbTalkLabel.textContent = 'Kapalı';
     return;
   }
 
@@ -442,28 +812,36 @@ function updateTalkPadUI() {
       els.talkPad.classList.add('transmitting');
       els.talkPadTitle.textContent = 'KONUŞULUYOR · NET SES';
       els.talkPadSub.textContent = 'Bırakınca yayın kapanır (AI filtre aktif)';
+      els.mvbTalkBtn.classList.add('transmitting');
+      els.mvbTalkLabel.textContent = 'Yayında';
     } else {
       els.talkPadTitle.textContent = 'BASILI TUT VE KONUŞ';
       els.talkPadSub.textContent = 'Eldivenle basılı tut · Rüzgâr otomatik filtrelenir';
+      els.mvbTalkLabel.textContent = 'Bas-Konuş';
     }
   } else if (state.mode === 'tap') {
     if (state.tapActive) {
       els.talkPad.classList.add('transmitting');
       els.talkPadTitle.textContent = 'YAYIN AÇIK · KONUŞ';
       els.talkPadSub.textContent = 'Susunca otomatik kapanır veya kapatmak için dokun';
+      els.mvbTalkBtn.classList.add('transmitting');
+      els.mvbTalkLabel.textContent = 'Yayında';
     } else {
       els.talkPadTitle.textContent = 'KONUŞMAK İÇİN DOKUN';
       els.talkPadSub.textContent = 'Bir kez bas konuş, susunca kendiliğinden kapanır';
+      els.mvbTalkLabel.textContent = 'Konuş';
     }
   } else {
-    // VOX (Otomatik)
     if (state.transmitting) {
       els.talkPad.classList.add('transmitting');
       els.talkPadTitle.textContent = 'YAYINDA · NET SES GİDİYOR';
       els.talkPadSub.textContent = 'İnsan sesi algılandı · Susturmak için dokun';
+      els.mvbTalkBtn.classList.add('transmitting');
+      els.mvbTalkLabel.textContent = 'Yayında';
     } else {
       els.talkPadTitle.textContent = 'DİNLİYOR · RÜZGÂR SESSİZ';
       els.talkPadSub.textContent = 'Konuştuğunda otomatik iletir · Susturmak için dokun';
+      els.mvbTalkLabel.textContent = 'Mik. Açık';
     }
   }
 }
@@ -487,13 +865,28 @@ function syncProfileButtons(profileId) {
   }
 }
 
-function renderRidersList() {
+function getRiderDistanceBadgeHtml(riderId, snapshot) {
+  if (!snapshot) return '';
+  const active = snapshot.allActiveRiders.find((r) => r.id === riderId);
+  if (active) {
+    if (active.isLeader) return '<span class="badge-dist">0 m</span>';
+    if (active.isTail) return `<span class="badge-dist tail">En Geride · ${escapeHtml(active.distanceText)}</span>`;
+    return `<span class="badge-dist">${active.rank}. · ${escapeHtml(active.distanceText)}</span>`;
+  }
+  const pas = snapshot.passiveRiders.find((r) => r.id === riderId);
+  if (pas) return '<span class="badge-dist passive">Konum Pasif</span>';
+  return '';
+}
+
+function renderRidersList(snapshot = convoyEngine.getSnapshot()) {
   els.ridersList.innerHTML = '';
 
   // 1. Self Rider Card
   const selfCard = document.createElement('div');
   selfCard.className = `rider-card self ${state.transmitting && !state.muted ? 'speaking' : ''}`;
   const profLabel = (HELMET_PROFILES[state.profile] || HELMET_PROFILES.standard).shortLabel;
+  const selfDistBadge = getRiderDistanceBadgeHtml(convoyEngine.selfId, snapshot);
+
   selfCard.innerHTML = `
     <div class="rider-top">
       <div class="rider-identity">
@@ -503,8 +896,9 @@ function renderRidersList() {
             <span>${escapeHtml(state.selfName)}</span>
             <span class="badge-self">Sen</span>
             ${state.isLeader ? '<span class="badge-leader">Lider</span>' : ''}
+            ${selfDistBadge}
           </div>
-          <div class="rider-status">${state.muted ? 'Mikrofon kapalı' : (state.transmitting ? 'Konuşuyor · Net ses iletiliyor' : `Hazır · ${profLabel}`)}</div>
+          <div class="rider-status">${!state.micAvailable ? 'Dinleyici modu' : state.muted ? 'Mikrofon kapalı' : (state.transmitting ? 'Konuşuyor · Net ses iletiliyor' : `Hazır · ${profLabel}`)}</div>
         </div>
       </div>
       <div class="rider-actions">
@@ -522,8 +916,8 @@ function renderRidersList() {
     const tip = document.createElement('div');
     tip.className = 'empty-riders-tip';
     tip.innerHTML = `
-      Grupta henüz başka sürücü yok.<br />
-      Yukarıdaki <strong>WhatsApp</strong> butonuna basıp davet linkini grubunuza gönderin; herkes tek tıkla bağlansın.
+      Grupta henüz başka gerçek sürücü yok.<br />
+      Yukarıdaki <strong>WhatsApp</strong> butonuna basıp davet linkini grubunuza gönderin veya <strong>Konvoy Haritası</strong> sekmesinden 6 sürücülü canlı testi açın.
     `;
     els.ridersList.appendChild(tip);
     return;
@@ -545,6 +939,7 @@ function renderRidersList() {
     }
 
     const volPct = Math.round((peer.localVolume ?? 1.0) * 100);
+    const peerDistBadge = getRiderDistanceBadgeHtml(peer.id, snapshot);
 
     card.innerHTML = `
       <div class="rider-top">
@@ -554,6 +949,7 @@ function renderRidersList() {
             <div class="rider-name-line">
               <span>${escapeHtml(peer.name)}</span>
               ${peer.isLeader ? '<span class="badge-leader">Lider</span>' : ''}
+              ${peerDistBadge}
             </div>
             <div class="rider-status">${statusText}</div>
           </div>
@@ -609,19 +1005,264 @@ function renderRidersList() {
   }
 }
 
-function escapeHtml(str) {
-  return String(str || '').replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;'
-  }[c]));
+function renderConvoyUI(snapshot) {
+  if (!state.inRoom || !snapshot) return;
+
+  const isAct = state.trackingActive;
+
+  // 1. Update Tab Pill & Voice-Pane Quick Convoy Bar
+  els.vcqDot.classList.toggle('passive', !isAct);
+  els.vcqToggleBtn.textContent = isAct ? 'Aktif' : 'Pasif';
+  els.vcqToggleBtn.classList.toggle('ai-on', isAct);
+
+  if (!isAct) {
+    els.tabConvoyPill.textContent = 'PASİF';
+    els.tabConvoyPill.className = 'tab-convoy-pill passive';
+    els.vcqTitle.textContent = 'Konvoy Konumu: Pasif';
+    els.vcqSub.textContent = 'GPS paylaşımın kapalı · Tek tuşla açabilirsin';
+  } else if (snapshot.convoyLine) {
+    els.tabConvoyPill.textContent = snapshot.convoyLine.spanText;
+    els.tabConvoyPill.className = `tab-convoy-pill ${snapshot.convoyLine.spanStatus === 'compact' ? '' : snapshot.convoyLine.spanStatus}`;
+    els.vcqTitle.textContent = `Lider ↔ En Geri: ${snapshot.convoyLine.spanText}`;
+    els.vcqSub.textContent = `${snapshot.convoyLine.spanStatusLabel} · En geride: ${compactCallsign(snapshot.tailRider.name, snapshot.tailRider.isSelf)}`;
+  } else {
+    els.tabConvoyPill.textContent = 'AKTİF';
+    els.tabConvoyPill.className = 'tab-convoy-pill';
+    els.vcqTitle.textContent = 'Konvoy Konumu: Aktif';
+    els.vcqSub.textContent = `${snapshot.activeCount} aktif konumlu sürücü`;
+  }
+
+  // 2. Master Toggle Bar inside Convoy Pane
+  els.trackingMasterToggle.classList.toggle('active', isAct);
+  els.trackingMasterToggle.classList.toggle('passive', !isAct);
+  els.trackingMasterToggle.setAttribute('aria-pressed', String(isAct));
+  els.mapPassiveBanner.classList.toggle('hidden', isAct);
+
+  if (!isAct) {
+    els.masterToggleTitle.textContent = 'KONUM TAKİBİ: PASİF';
+    els.masterToggleSub.textContent = 'GPS kapalı · Konumun paylaşılmıyor · Açmak için dokun';
+  } else {
+    els.masterToggleTitle.textContent = 'KONUM TAKİBİ: AKTİF';
+    const selfActive = snapshot.allActiveRiders.find((r) => r.isSelf);
+    if (selfActive) {
+      const srcTag =
+        convoySimulator.active && convoySimulator.driveSelfToo
+          ? 'Simülasyon'
+          : `GNSS ±${selfActive.accuracy} m`;
+      els.masterToggleSub.textContent = `${srcTag} · ${selfActive.speedKmh} km/s · Pasif yapmak için dokun`;
+    } else if (state.geoPermissionError) {
+      els.masterToggleSub.textContent = state.geoPermissionError;
+    } else {
+      els.masterToggleSub.textContent = 'Yüksek hassasiyetli uydu konumu alınıyor...';
+    }
+  }
+
+  // 3. KPI Strip
+  if (snapshot.leader) {
+    els.kpiLeaderName.textContent = compactCallsign(snapshot.leader.name, snapshot.leader.isSelf);
+    els.kpiLeaderSub.textContent = snapshot.leader.isActingLeader
+      ? `Vekil · ${snapshot.leader.speedKmh} km/s`
+      : `0 m · ${snapshot.leader.speedKmh} km/s`;
+  } else {
+    els.kpiLeaderName.textContent = 'Bekleniyor';
+    els.kpiLeaderSub.textContent = 'Aktif GPS yok';
+  }
+
+  if (snapshot.tailRider && snapshot.convoyLine) {
+    els.kpiTailName.textContent = compactCallsign(snapshot.tailRider.name, snapshot.tailRider.isSelf);
+    els.kpiTailSub.textContent = `${snapshot.tailRider.rank}. sıra · ${snapshot.tailRider.speedKmh} km/s`;
+    els.kpiSpanDist.textContent = snapshot.convoyLine.spanText;
+    els.kpiSpanStatus.textContent = snapshot.convoyLine.spanStatusLabel;
+    els.kpiSpanStatus.className = `kpi-sub status-${snapshot.convoyLine.spanStatus}`;
+  } else {
+    els.kpiTailName.textContent = '—';
+    els.kpiTailSub.textContent = 'En az 2 sürücü';
+    els.kpiSpanDist.textContent = '0 m';
+    els.kpiSpanStatus.textContent = snapshot.leader ? 'Lider tek başına' : 'Konum bekleniyor';
+    els.kpiSpanStatus.className = 'kpi-sub status-compact';
+  }
+
+  // 4. Update Map if initialized
+  if (mapView && state.cockpitTab === 'convoy') {
+    mapView.renderSnapshot(snapshot);
+  }
+
+  // 5. Update 1D Linear Axis & Sorted Distance List
+  renderLinearAxis(snapshot);
+  renderDistanceList(snapshot);
+
+  let totalRejected = 0;
+  for (const r of snapshot.allActiveRiders) totalRejected += r.rejectedSpikes || 0;
+  els.filterStatPill.textContent =
+    totalRejected > 0
+      ? `Kalman Filtre · ${totalRejected} GPS sıçraması engellendi`
+      : 'Kalman Filtre Aktif';
 }
 
-// ---------- Actions & Handlers ----------
+function renderLinearAxis(snapshot) {
+  const line = snapshot.convoyLine;
+  if (!line || !snapshot.leader || !snapshot.tailRider) {
+    els.axisCardBadge.textContent = '0 m';
+    els.axisCardBadge.className = 'axis-card-badge';
+    els.linearAxisContainer.innerHTML =
+      '<div class="linear-axis-empty">Sürüş Lideri ↔ En Gerideki Kişi hattı için en az 2 aktif sürücü gerekli.</div>';
+    return;
+  }
+
+  els.axisCardBadge.textContent = `${line.spanText} · ${line.spanStatusLabel}`;
+  els.axisCardBadge.className = `axis-card-badge ${line.spanStatus === 'compact' ? '' : line.spanStatus}`;
+
+  const nodesHtml = [
+    `
+    <div class="linear-axis-node leader" style="left: 0%" data-focus-id="${escapeHtml(snapshot.leader.id)}" title="${escapeHtml(snapshot.leader.name)}">
+      <div class="linear-node-dot">L</div>
+      <div class="linear-node-dist">0 m</div>
+    </div>
+    `
+  ];
+
+  for (const pt of line.axisPoints) {
+    const pct = pt.isTail ? 100 : Math.max(10, Math.min(90, Math.round(pt.ratio * 100)));
+    const cls = pt.isTail ? 'tail' : 'member';
+    nodesHtml.push(`
+      <div class="linear-axis-node ${cls}" style="left: ${pct}%" data-focus-id="${escapeHtml(pt.id)}" title="${escapeHtml(pt.name)} · ${escapeHtml(pt.distanceText)}">
+        <div class="linear-node-dot">${pt.rank}</div>
+        <div class="linear-node-dist">${escapeHtml(pt.distanceText)}</div>
+      </div>
+    `);
+  }
+
+  els.linearAxisContainer.innerHTML = `
+    <div class="linear-axis-track-wrap">
+      <div class="linear-axis-rail"></div>
+      ${nodesHtml.join('')}
+    </div>
+  `;
+
+  for (const nodeEl of els.linearAxisContainer.querySelectorAll('[data-focus-id]')) {
+    nodeEl.addEventListener('click', () => {
+      const id = nodeEl.getAttribute('data-focus-id');
+      if (mapView && id) mapView.focusRider(id);
+    });
+  }
+}
+
+function renderDistanceList(snapshot) {
+  els.distanceList.innerHTML = '';
+  const amNominalLeader = convoyEngine.leaderId === convoyEngine.selfId;
+
+  if (snapshot.leader) {
+    const l = snapshot.leader;
+    const row = document.createElement('div');
+    row.className = 'convoy-rider-row is-leader';
+    row.innerHTML = `
+      <div class="rider-row-left">
+        <div class="rider-rank-badge">L</div>
+        <div class="rider-row-info">
+          <div class="rider-row-title">
+            <span>${escapeHtml(l.name)}</span>
+            <span class="role-tag leader">${l.isActingLeader ? 'Vekil Lider' : 'Sürüş Lideri'}</span>
+            ${l.isSelf ? '<span class="role-tag self">Sen</span>' : ''}
+          </div>
+          <div class="rider-row-meta">Referans Noktası · ${l.speedKmh} km/s · ±${l.accuracy} m</div>
+        </div>
+      </div>
+      <div class="rider-row-right">
+        <div class="distance-readout">0 m</div>
+      </div>
+    `;
+    row.addEventListener('click', () => mapView && mapView.focusRider(l.id));
+    els.distanceList.appendChild(row);
+  }
+
+  for (const p of snapshot.participants) {
+    const row = document.createElement('div');
+    row.className = `convoy-rider-row ${p.isTail ? 'is-tail' : ''}`;
+    const canPromote = amNominalLeader && !p.isSelf && !p.isSimulated;
+
+    row.innerHTML = `
+      <div class="rider-row-left">
+        <div class="rider-rank-badge">${p.rank}</div>
+        <div class="rider-row-info">
+          <div class="rider-row-title">
+            <span>${escapeHtml(p.participantLabel)}: ${escapeHtml(p.name)}</span>
+            ${p.isTail ? '<span class="role-tag tail">En Geride</span>' : ''}
+            ${p.isSelf ? '<span class="role-tag self">Sen</span>' : ''}
+          </div>
+          <div class="rider-row-meta">${p.speedKmh} km/s · GNSS ±${p.accuracy} m${p.rejectedSpikes > 0 ? ` · ${p.rejectedSpikes} sıçrama süzüldü` : ''}</div>
+        </div>
+      </div>
+      <div class="rider-row-right">
+        ${canPromote ? `<button type="button" class="promote-leader-btn" data-promote="${escapeHtml(p.id)}">Lider Yap</button>` : ''}
+        <div class="distance-readout">${escapeHtml(p.distanceText)}</div>
+      </div>
+    `;
+
+    const promoteBtn = row.querySelector('[data-promote]');
+    if (promoteBtn) {
+      promoteBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        convoyEngine.setLeaderId(p.id);
+        webrtc.assignLeader(p.id, p.name);
+        showToast(`${p.name} Sürüş Lideri yapıldı`);
+      });
+    }
+
+    row.addEventListener('click', () => mapView && mapView.focusRider(p.id));
+    els.distanceList.appendChild(row);
+  }
+
+  for (const w of snapshot.waitingRiders) {
+    const row = document.createElement('div');
+    row.className = 'convoy-rider-row is-passive';
+    row.innerHTML = `
+      <div class="rider-row-left">
+        <div class="rider-rank-badge">…</div>
+        <div class="rider-row-info">
+          <div class="rider-row-title">
+            <span>${escapeHtml(w.name)}</span>
+            ${w.isSelf ? '<span class="role-tag self">Sen</span>' : ''}
+          </div>
+          <div class="rider-row-meta">${w.isSelf && state.geoPermissionError ? escapeHtml(state.geoPermissionError) : 'GPS uydu kilidi bekleniyor...'}</div>
+        </div>
+      </div>
+      <div class="rider-row-right">
+        <span class="role-tag passive">Aranıyor</span>
+      </div>
+    `;
+    els.distanceList.appendChild(row);
+  }
+
+  for (const pas of snapshot.passiveRiders) {
+    const row = document.createElement('div');
+    row.className = 'convoy-rider-row is-passive';
+    row.innerHTML = `
+      <div class="rider-row-left">
+        <div class="rider-rank-badge">–</div>
+        <div class="rider-row-info">
+          <div class="rider-row-title">
+            <span>${escapeHtml(pas.name)}</span>
+            ${pas.isSelf ? '<span class="role-tag self">Sen</span>' : ''}
+            <span class="role-tag passive">Konum Pasif</span>
+          </div>
+          <div class="rider-row-meta">Harita konum paylaşımı kapalı</div>
+        </div>
+      </div>
+      <div class="rider-row-right">
+        <span class="role-tag passive">PASİF</span>
+      </div>
+    `;
+    els.distanceList.appendChild(row);
+  }
+}
+
+// ---------- Room Lifecycle & Actions ----------
 
 function toggleSelfMute() {
+  if (!state.micAvailable) {
+    showToast('Mikrofon izni kapalı · Ayarlardan mikrofon seçebilirsiniz');
+    return;
+  }
   state.muted = !state.muted;
   if (state.muted) {
     state.tapActive = false;
@@ -655,9 +1296,9 @@ function setSpeakingMode(mode) {
   haptic(15);
 }
 
-async function enterCockpit({ name, roomCode, pin }) {
+async function enterCockpit({ name, roomCode, pin, initialTab = 'voice', autoStartConvoySim = false }) {
   els.joinBtn.disabled = true;
-  els.joinBtnText.textContent = 'AI Motoru Başlatılıyor...';
+  els.joinBtnText.textContent = 'Kokpit Başlatılıyor...';
 
   try {
     state.selfName = name;
@@ -665,31 +1306,50 @@ async function enterCockpit({ name, roomCode, pin }) {
     localStorage.setItem('motoses_name', name);
     localStorage.setItem('motoses_room', roomCode);
 
-    // Start microphone + RNNoise v0.2 outgoing pipeline
-    const processedStream = await audioEngine.startMicrophone();
-    audioEngine.setProfile(state.profile);
-    audioEngine.setAiOutgoing(state.aiOutgoing);
-    audioEngine.setGateEnabled(state.gateEnabled);
-    audioEngine.setMode(state.mode);
-    audioEngine.setMuted(false);
-    state.muted = false;
-    state.labStandaloneMic = false;
+    // 1. Start microphone + RNNoise v0.2 outgoing pipeline (with graceful listener fallback)
+    let processedStream = null;
+    try {
+      processedStream = await audioEngine.startMicrophone();
+      audioEngine.setProfile(state.profile);
+      audioEngine.setAiOutgoing(state.aiOutgoing);
+      audioEngine.setGateEnabled(state.gateEnabled);
+      audioEngine.setMode(state.mode);
+      audioEngine.setMuted(false);
+      state.micAvailable = true;
+      state.muted = false;
+      state.labStandaloneMic = false;
+      await refreshMicrophoneList();
+    } catch (micErr) {
+      console.warn('[MotoSes] Microphone unavailable, entering listener + convoy mode:', micErr);
+      state.micAvailable = false;
+      state.muted = true;
+      if (!autoStartConvoySim) {
+        showToast('Mikrofon izni yok · Dinleyici ve Konvoy Haritası modu aktif', 3600);
+      }
+    }
 
-    await refreshMicrophoneList();
-
-    // Switch UI to cockpit immediately
+    // 2. Initialize Convoy Engine & Cockpit UI
     state.inRoom = true;
+    convoyEngine.clearAll();
+    convoyEngine.setSelfIdentity({
+      id: 'self-local',
+      name,
+      joinedAt: Date.now(),
+      trackingActive: state.trackingActive
+    });
+
     els.lobbyView.classList.add('hidden');
     els.cockpitView.classList.remove('hidden');
     els.cockpitFreq.textContent = roomCode;
     els.inviteUrlPreview.textContent = getInviteUrl(roomCode);
+
+    switchCockpitTab(initialTab);
     updateTalkPadUI();
     renderRidersList();
 
-    // Acquire Screen Wake Lock for handlebar riding
     wakeLock.acquire();
 
-    // Connect signaling + mesh WebRTC
+    // 3. Connect unified signaling + mesh WebRTC
     await webrtc.connectAndJoin({
       roomCode,
       name,
@@ -697,14 +1357,28 @@ async function enterCockpit({ name, roomCode, pin }) {
       profile: state.profile,
       aiOutgoing: state.aiOutgoing,
       muted: state.muted,
+      trackingActive: state.trackingActive,
       localStream: processedStream
     });
+
+    // 4. Start Convoy Simulator OR Hardware GNSS Watcher
+    if (autoStartConvoySim) {
+      enableConvoySimulation();
+    } else if (state.trackingActive) {
+      startHardwareGpsWatch();
+    }
+
+    if (state.convoyUiTimer) clearInterval(state.convoyUiTimer);
+    state.convoyUiTimer = setInterval(() => {
+      if (state.inRoom) {
+        const snap = convoyEngine.getSnapshot();
+        renderConvoyUI(snap);
+        if (state.cockpitTab === 'voice') renderRidersList(snap);
+      }
+    }, 1000);
   } catch (err) {
     console.error('[MotoSes] Join error:', err);
-    const msg = err && err.name === 'NotAllowedError'
-      ? 'Mikrofon izni reddedildi. Tarayıcı ayarlarından mikrofona izin verin.'
-      : (err && err.message) || 'Mikrofon başlatılamadı.';
-    showToast(msg, 4500);
+    showToast((err && err.message) || 'Kanala bağlanılamadı.', 4000);
     exitCockpit(false);
   } finally {
     els.joinBtn.disabled = false;
@@ -719,6 +1393,18 @@ function exitCockpit(showNotice = true) {
   state.tapActive = false;
   state.peers.clear();
 
+  if (state.convoyUiTimer) {
+    clearInterval(state.convoyUiTimer);
+    state.convoyUiTimer = null;
+  }
+  disableConvoySimulation(false);
+  stopHardwareGpsWatch();
+  convoyEngine.clearAll();
+
+  if (state.mapFullscreen) {
+    toggleMapFullscreen(false);
+  }
+
   webrtc.leave();
   audioEngine.stopAll();
   wakeLock.release();
@@ -729,6 +1415,63 @@ function exitCockpit(showNotice = true) {
   updateMeterBars(0, 'idle');
 
   if (showNotice) showToast('Kanaldan ayrıldınız');
+}
+
+function enableConvoySimulation() {
+  ensureMapInitialized();
+  const selfEntry = convoyEngine.riders.get(convoyEngine.selfId);
+  const hasReal = state.hasHardwareGpsFix && selfEntry && selfEntry.lastFiltered;
+
+  state.trackingActive = true;
+  syncLobbyTrackingButtons(true);
+  convoyEngine.setRiderTrackingActive(convoyEngine.selfId, true);
+
+  convoySimulator.start({
+    anchorLat: hasReal ? selfEntry.lastFiltered.lat : undefined,
+    anchorLon: hasReal ? selfEntry.lastFiltered.lon : undefined,
+    driveSelfToo: !hasReal
+  });
+
+  els.simControlCard.classList.remove('hidden');
+  els.cockpitSimToggleBtn.classList.add('sim-on');
+  for (const b of els.simScenarioGrid.querySelectorAll('.sim-btn')) {
+    b.classList.toggle('active', b.dataset.scenario === 'normal');
+  }
+
+  updateRiderCount();
+  const snap = convoyEngine.getSnapshot();
+  renderConvoyUI(snap);
+  if (mapView) mapView.setCameraMode('convoy', true);
+  showToast('6 sürücülü konvoy harita simülasyonu başlatıldı');
+}
+
+function disableConvoySimulation(restartRealGps = true) {
+  if (!convoySimulator.active) return;
+  convoySimulator.stop();
+  els.simControlCard.classList.add('hidden');
+  els.cockpitSimToggleBtn.classList.remove('sim-on');
+  updateRiderCount();
+
+  if (restartRealGps && state.inRoom && state.trackingActive) {
+    convoyEngine.riders.get(convoyEngine.selfId)?.filter.reset();
+    startHardwareGpsWatch();
+  }
+  if (state.inRoom) {
+    renderConvoyUI(convoyEngine.getSnapshot());
+    renderRidersList();
+  }
+}
+
+function toggleMapFullscreen(forceVal) {
+  state.mapFullscreen = typeof forceVal === 'boolean' ? forceVal : !state.mapFullscreen;
+  els.convoyMapCard.classList.toggle('fullscreen', state.mapFullscreen);
+  els.mapFullscreenLabel.textContent = state.mapFullscreen ? 'Küçült' : 'Tam Ekran';
+  setTimeout(() => {
+    if (mapView) {
+      mapView.invalidateSize();
+      if (state.inRoom) mapView.setCameraMode(mapView.cameraMode, true);
+    }
+  }, 80);
 }
 
 async function refreshMicrophoneList() {
@@ -744,13 +1487,11 @@ async function refreshMicrophoneList() {
   }
 }
 
-// ---------- WhatsApp Invite Share ----------
 function shareToWhatsApp() {
   const url = getInviteUrl(state.roomCode);
-  const text = `MotoSes Grup Telsizi\nFrekans: ${state.roomCode}${state.requiresPin ? ' (Şifreli)' : ''}\nKurulumsuz · Çift yönlü AI rüzgâr filtreli ses odası:\n${url}`;
+  const text = `MotoSes Grup Telsizi & Canlı Konvoy Haritası\nFrekans: ${state.roomCode}${state.requiresPin ? ' (Şifreli)' : ''}\nKurulumsuz · AI rüzgâr filtreli ses + canlı konvoy konumu:\n${url}`;
   const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
 
-  // Also copy link to clipboard silently for desktop convenience
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(url).catch(() => {});
   }
@@ -818,6 +1559,16 @@ els.lobbyProfileGrid.addEventListener('click', (e) => {
   if (btn && btn.dataset.profile) syncProfileButtons(btn.dataset.profile);
 });
 
+els.lobbyTrackingGrid.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-tracking]');
+  if (!btn) return;
+  const active = btn.dataset.tracking === 'active';
+  state.trackingActive = active;
+  localStorage.setItem('motoses_tracking', active ? '1' : '0');
+  syncLobbyTrackingButtons(active);
+  haptic(15);
+});
+
 els.cockpitProfilePills.addEventListener('click', (e) => {
   const btn = e.target.closest('.mini-pill');
   if (btn && btn.dataset.profile) {
@@ -833,7 +1584,40 @@ els.joinForm.addEventListener('submit', (e) => {
   const pin = els.roomPinInput.value.trim();
   if (!name) return showToast('Lütfen sürücü adınızı yazın.');
   if (!code) return showToast('Lütfen bir frekans veya kanal kodu girin.');
-  enterCockpit({ name, roomCode: code, pin });
+  enterCockpit({ name, roomCode: code, pin, initialTab: 'voice', autoStartConvoySim: false });
+});
+
+els.startConvoyDemoBtn.addEventListener('click', () => {
+  const name = els.riderNameInput.value.trim() || 'Ahmet · XMAX 250';
+  const code = (els.roomCodeInput.value.trim() || '438.250').toUpperCase().replace(/[^A-Z0-9._-]/g, '');
+  const pin = els.roomPinInput.value.trim();
+  els.riderNameInput.value = name;
+  state.trackingActive = true;
+  syncLobbyTrackingButtons(true);
+  enterCockpit({
+    name,
+    roomCode: code || '438.250',
+    pin,
+    initialTab: 'convoy',
+    autoStartConvoySim: true
+  });
+});
+
+// Cockpit Primary Switcher
+els.cockpitMainTabs.addEventListener('click', (e) => {
+  const tab = e.target.closest('[data-cockpit-tab]');
+  if (!tab) return;
+  haptic(15);
+  switchCockpitTab(tab.dataset.cockpitTab);
+});
+
+els.vcqToggleBtn.addEventListener('click', () => {
+  setSelfTrackingActive(!state.trackingActive, true);
+});
+
+els.vcqOpenMapBtn.addEventListener('click', () => {
+  haptic(15);
+  switchCockpitTab('convoy');
 });
 
 // Mode Tabs
@@ -842,20 +1626,20 @@ els.modeTabs.addEventListener('click', (e) => {
   if (tab && tab.dataset.mode) setSpeakingMode(tab.dataset.mode);
 });
 
-// Giant Glove-Friendly Talk Pad (Pointer + Touch + Keyboard)
-els.talkPad.addEventListener('pointerdown', (e) => {
-  if (state.mode !== 'ptt') return;
+// Shared PTT / Talk Helpers for both Giant Talk Pad & Map Mini-Bar Talk Button
+function handleTalkPointerDown(e, targetEl) {
+  if (!state.micAvailable || state.mode !== 'ptt') return;
   e.preventDefault();
   if (state.muted) {
     state.muted = false;
     audioEngine.setMuted(false);
   }
-  try { els.talkPad.setPointerCapture(e.pointerId); } catch {}
+  try { targetEl.setPointerCapture(e.pointerId); } catch {}
   state.pttPressed = true;
   audioEngine.setPttPressed(true);
   haptic(25);
   updateTalkPadUI();
-});
+}
 
 const releasePtt = () => {
   if (state.mode !== 'ptt' || !state.pttPressed) return;
@@ -865,10 +1649,11 @@ const releasePtt = () => {
   updateTalkPadUI();
 };
 
-els.talkPad.addEventListener('pointerup', releasePtt);
-els.talkPad.addEventListener('pointercancel', releasePtt);
-
-els.talkPad.addEventListener('click', () => {
+function handleTalkClick() {
+  if (!state.micAvailable) {
+    showToast('Mikrofon izni kapalı · Ayarlardan mikrofon seçebilirsiniz');
+    return;
+  }
   if (state.mode === 'ptt') return;
   if (state.mode === 'vox') {
     toggleSelfMute();
@@ -882,11 +1667,21 @@ els.talkPad.addEventListener('click', () => {
     haptic(20);
     updateTalkPadUI();
   }
-});
+}
 
-// Spacebar PTT shortcut on desktop / bluetooth keyboards
+els.talkPad.addEventListener('pointerdown', (e) => handleTalkPointerDown(e, els.talkPad));
+els.talkPad.addEventListener('pointerup', releasePtt);
+els.talkPad.addEventListener('pointercancel', releasePtt);
+els.talkPad.addEventListener('click', handleTalkClick);
+
+els.mvbTalkBtn.addEventListener('pointerdown', (e) => handleTalkPointerDown(e, els.mvbTalkBtn));
+els.mvbTalkBtn.addEventListener('pointerup', releasePtt);
+els.mvbTalkBtn.addEventListener('pointercancel', releasePtt);
+els.mvbTalkBtn.addEventListener('click', handleTalkClick);
+
+// Spacebar PTT shortcut
 window.addEventListener('keydown', (e) => {
-  if (!state.inRoom || state.mode !== 'ptt' || e.code !== 'Space' || e.repeat) return;
+  if (!state.inRoom || !state.micAvailable || state.mode !== 'ptt' || e.code !== 'Space' || e.repeat) return;
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
   e.preventDefault();
   if (state.muted) { state.muted = false; audioEngine.setMuted(false); }
@@ -921,6 +1716,62 @@ els.toggleAiIn.addEventListener('click', () => {
   showToast(state.aiIncoming ? 'Gelen ses AI temizleme açıldı' : 'Gelen ses AI temizleme kapatıldı');
 });
 
+// Phase 2 Convoy Controls
+els.trackingMasterToggle.addEventListener('click', () => {
+  setSelfTrackingActive(!state.trackingActive, true);
+});
+
+els.bannerActivateBtn.addEventListener('click', () => {
+  setSelfTrackingActive(true, true);
+});
+
+els.cockpitSimToggleBtn.addEventListener('click', () => {
+  if (convoySimulator.active) {
+    disableConvoySimulation(true);
+    showToast('Test konvoyu kapatıldı');
+  } else {
+    enableConvoySimulation();
+  }
+});
+
+els.simStopBtn.addEventListener('click', () => {
+  disableConvoySimulation(true);
+  showToast('Test konvoyu kapatıldı');
+});
+
+els.simScenarioGrid.addEventListener('click', (ev) => {
+  const btn = ev.target.closest('[data-scenario]');
+  if (!btn || !convoySimulator.active) return;
+  const sc = btn.dataset.scenario;
+  haptic(20);
+  if (sc === 'spike') {
+    convoySimulator.triggerManualSpike();
+    return;
+  }
+  convoySimulator.setScenario(sc);
+  for (const b of els.simScenarioGrid.querySelectorAll('.sim-btn')) {
+    b.classList.toggle('active', b.dataset.scenario === sc);
+  }
+  if (sc === 'overtake') {
+    showToast('Sollama başladı: Mert hızlanıyor, En Gerideki Kişi dinamik değişecek!');
+  } else if (sc === 'stretch') {
+    showToast('Son sürücü geride kalıyor: Kopma uyarısı test ediliyor');
+  } else {
+    showToast('Standart konvoy dizilimine dönülüyor');
+  }
+});
+
+els.mapCamPills.addEventListener('click', (ev) => {
+  const btn = ev.target.closest('[data-cam]');
+  if (!btn || !mapView) return;
+  haptic(15);
+  mapView.setCameraMode(btn.dataset.cam, true);
+});
+
+els.mapFullscreenBtn.addEventListener('click', () => toggleMapFullscreen());
+els.mapZoomInBtn.addEventListener('click', () => mapView && mapView.zoomIn());
+els.mapZoomOutBtn.addEventListener('click', () => mapView && mapView.zoomOut());
+
 // Top Bar Actions
 els.whatsappShareBtn.addEventListener('click', shareToWhatsApp);
 
@@ -951,7 +1802,10 @@ els.settingsModal.addEventListener('click', (e) => {
 els.micSelect.addEventListener('change', async () => {
   try {
     const stream = await audioEngine.startMicrophone(els.micSelect.value);
+    state.micAvailable = true;
+    state.muted = false;
     webrtc.setLocalStream(stream);
+    updateTalkPadUI();
     showToast('Mikrofon / interkom kaynağı güncellendi');
   } catch {
     showToast('Seçilen mikrofon başlatılamadı');
@@ -1046,10 +1900,10 @@ els.labMonitorTabs.addEventListener('click', (e) => {
 // ---------- Initial Boot & Invite Link Detection ----------
 
 async function initApp() {
-  // Restore saved preferences
   const savedName = localStorage.getItem('motoses_name') || '';
   const savedProfile = localStorage.getItem('motoses_profile') || 'standard';
   const savedBeep = localStorage.getItem('motoses_beep');
+  const savedTracking = localStorage.getItem('motoses_tracking');
 
   if (savedName) els.riderNameInput.value = savedName;
   if (HELMET_PROFILES[savedProfile]) syncProfileButtons(savedProfile);
@@ -1059,14 +1913,17 @@ async function initApp() {
     els.beepToggleBtn.textContent = 'KAPALI';
     els.beepToggleBtn.classList.remove('ai-on');
   }
+  if (savedTracking === '0') {
+    state.trackingActive = false;
+    syncLobbyTrackingButtons(false);
+  }
 
-  // Detect invite room from URL (/kanal/438.250 or ?kanal=438.250)
   let inviteCode = '';
-  const pathMatch = location.pathname.match(/^\/kanal\/([^/]+)/i);
+  const pathMatch = location.pathname.match(/\/kanal\/([^/]+)/i);
+  const qs = new URLSearchParams(location.search);
   if (pathMatch) {
     inviteCode = decodeURIComponent(pathMatch[1]);
   } else {
-    const qs = new URLSearchParams(location.search);
     inviteCode = qs.get('kanal') || qs.get('room') || '';
   }
 
@@ -1075,7 +1932,7 @@ async function initApp() {
     els.roomCodeInput.value = normalized;
     els.inviteBanner.classList.remove('hidden');
     els.inviteBannerTitle.textContent = `${normalized} Davet Kanalı Hazır`;
-    els.inviteBannerSub.textContent = 'Sürücü adını yazıp tek dokunuşla gruba bağlan.';
+    els.inviteBannerSub.textContent = 'Sürücü adını yazıp tek dokunuşla hem telsize hem konvoy haritasına bağlan.';
     try {
       const res = await fetch(`./api/room/${encodeURIComponent(normalized)}`);
       const ct = res.headers.get('content-type') || '';
@@ -1094,8 +1951,19 @@ async function initApp() {
     els.roomCodeInput.value = savedRoom || generateRandomFrequency();
   }
 
-  // Preload RNNoise v0.2 WASM quietly in background so joining is instantaneous
   audioEngine.preloadWasm().catch(() => {});
+
+  if (qs.get('konvoy_demo') === '1') {
+    const demoName = savedName || 'Ahmet · XMAX 250';
+    els.riderNameInput.value = demoName;
+    enterCockpit({
+      name: demoName,
+      roomCode: els.roomCodeInput.value || '438.250',
+      pin: '',
+      initialTab: 'convoy',
+      autoStartConvoySim: true
+    });
+  }
 }
 
 initApp();

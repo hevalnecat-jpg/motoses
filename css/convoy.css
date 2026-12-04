@@ -1,0 +1,1189 @@
+/**
+ * MotoSes v2.0 — Unified Cockpit Switcher & Phase 2 Live Convoy Map Styles
+ */
+
+/* Narrow-screen top bar overflow protection */
+.channel-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 430px) {
+  #ping-text {
+    display: none !important;
+  }
+}
+
+.lobby-start-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.lobby-dual-labs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+@media (max-width: 400px) {
+  .lobby-dual-labs {
+    grid-template-columns: 1fr;
+  }
+}
+
+.lobby-dual-labs .btn-secondary {
+  min-height: 46px;
+  font-size: 0.82rem;
+  padding: 8px 10px;
+  text-align: center;
+}
+
+/* ---------- Unified Cockpit Primary Switcher (Telsiz | Konvoy Haritası) ---------- */
+
+.cockpit-main-tabs {
+  display: grid;
+  grid-template-columns: 0.92fr 1.18fr;
+  gap: 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 5px;
+  box-shadow: var(--shadow-card);
+}
+
+.cockpit-main-tab {
+  min-height: 46px;
+  border-radius: 10px;
+  padding: 0 9px;
+  font-family: var(--font-display);
+  font-size: 0.84rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.cockpit-main-tab.active {
+  background: linear-gradient(180deg, #252f3f 0%, #1a212c 100%);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+}
+
+.tab-convoy-pill {
+  font-family: var(--font-display);
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--accent-emerald-soft);
+  color: #6ee7b7;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tab-convoy-pill.passive {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+}
+
+.tab-convoy-pill.stretched {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+}
+
+.tab-convoy-pill.warning {
+  background: var(--accent-crimson-soft);
+  color: #fca5a5;
+}
+
+.cockpit-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+/* Quick Convoy Strip inside Voice Pane */
+.voice-convoy-quickbar {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vcq-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.vcq-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent-emerald);
+  flex-shrink: 0;
+}
+
+.vcq-dot.passive {
+  background: var(--text-muted);
+}
+
+.vcq-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcq-sub {
+  font-size: 0.71rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcq-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Distance Badge inside Phase 1 Rider Cards */
+.badge-dist {
+  font-family: var(--font-display);
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--accent-emerald-soft);
+  color: #6ee7b7;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.badge-dist.tail {
+  background: var(--accent-crimson-soft);
+  color: #fca5a5;
+}
+
+.badge-dist.passive {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-muted);
+}
+
+/* Compact Intercom & PTT Bar inside Convoy Map Pane */
+.map-voice-minibar {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  box-shadow: var(--shadow-card);
+}
+
+.mvb-speaker {
+  min-width: 0;
+}
+
+.mvb-label {
+  font-size: 0.64rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.mvb-name {
+  font-family: var(--font-display);
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mvb-name.active-self {
+  color: var(--accent-amber);
+}
+
+.mvb-name.active-remote {
+  color: var(--accent-emerald);
+}
+
+.mvb-talk-btn {
+  min-height: 42px;
+  padding: 0 14px;
+  border-radius: 11px;
+  background: var(--bg-elevated);
+  border: 1.5px solid var(--border-strong);
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  touch-action: none;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+}
+
+.mvb-talk-btn.transmitting {
+  background: linear-gradient(180deg, #ff7629 0%, #d84f07 100%);
+  border-color: #ff9a62;
+  color: #ffffff;
+}
+
+.mvb-talk-btn.muted {
+  background: var(--accent-crimson-soft);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
+/* ---------- 1. Glove-Friendly Master Active / Passive Switch ---------- */
+
+.convoy-master-toggle {
+  width: 100%;
+  min-height: 60px;
+  border-radius: var(--radius-lg);
+  padding: 11px 15px;
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border-strong);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  transition: background 0.18s ease, border-color 0.18s ease, transform 0.1s ease;
+}
+
+.convoy-master-toggle:active {
+  transform: scale(0.988);
+}
+
+.convoy-master-toggle.active {
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.16) 0%, rgba(19, 23, 30, 0.96) 100%);
+  border-color: rgba(16, 185, 129, 0.52);
+}
+
+.convoy-master-toggle.passive {
+  background: linear-gradient(180deg, rgba(30, 36, 46, 0.9) 0%, rgba(15, 18, 24, 0.96) 100%);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.master-toggle-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.master-toggle-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--bg-inset);
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.convoy-master-toggle.active .master-toggle-icon {
+  background: rgba(16, 185, 129, 0.2);
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.4);
+}
+
+.master-toggle-title {
+  font-family: var(--font-display);
+  font-size: 0.98rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--text-primary);
+  display: block;
+}
+
+.master-toggle-sub {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  display: block;
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.convoy-master-toggle.active .master-toggle-sub {
+  color: #a7f3d0;
+}
+
+.master-pill-switch {
+  width: 46px;
+  height: 25px;
+  border-radius: 999px;
+  background: #2b3342;
+  position: relative;
+  flex-shrink: 0;
+  transition: background 0.2s ease;
+}
+
+.master-pill-switch::after {
+  content: '';
+  position: absolute;
+  top: 2.5px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #cbd5e1;
+  transition: transform 0.2s ease, background 0.2s ease;
+}
+
+.convoy-master-toggle.active .master-pill-switch {
+  background: var(--accent-emerald);
+}
+
+.convoy-master-toggle.active .master-pill-switch::after {
+  transform: translateX(20px);
+  background: #ffffff;
+}
+
+/* ---------- 2. Convoy Telemetry Summary Strip ---------- */
+
+.convoy-kpi-strip {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.05fr;
+  gap: 8px;
+}
+
+.convoy-kpi-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 10px 11px;
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+}
+
+.kpi-label {
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.kpi-main {
+  font-family: var(--font-display);
+  font-size: 0.94rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kpi-main.leader-color {
+  color: #fdba74;
+}
+
+.kpi-main.tail-color {
+  color: #fca5a5;
+}
+
+.kpi-main.emerald-color {
+  color: #6ee7b7;
+}
+
+.kpi-sub {
+  font-size: 0.69rem;
+  color: var(--text-secondary);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kpi-sub.status-compact {
+  color: #6ee7b7;
+}
+
+.kpi-sub.status-stretched {
+  color: #fcd34d;
+}
+
+.kpi-sub.status-warning {
+  color: #fca5a5;
+  font-weight: 700;
+}
+
+/* ---------- 3. Interactive Dark Cockpit Map ---------- */
+
+.convoy-map-card {
+  position: relative;
+  background: #0c1016;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+}
+
+.convoy-map-card.fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  border-radius: 0;
+  border: none;
+}
+
+.convoy-map-canvas {
+  width: 100%;
+  height: 350px;
+  background-color: #0b0f15;
+  background-image: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 26px 26px;
+}
+
+.convoy-map-card.fullscreen .convoy-map-canvas {
+  height: 100dvh;
+}
+
+.convoy-map-canvas .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(88%) contrast(96%) saturate(65%);
+}
+
+.convoy-map-canvas .leaflet-control-attribution {
+  background: rgba(11, 13, 16, 0.76) !important;
+  color: #647081 !important;
+  font-size: 10px !important;
+  padding: 2px 6px !important;
+  border-top-left-radius: 6px;
+}
+
+.convoy-map-canvas .leaflet-control-attribution a {
+  color: #9aa4b2 !important;
+}
+
+.map-hud-top {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.map-cam-pills,
+.map-right-tools {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  pointer-events: auto;
+}
+
+.map-hud-btn {
+  min-height: 35px;
+  padding: 0 9px;
+  border-radius: 10px;
+  background: rgba(15, 19, 26, 0.88);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text-secondary);
+  font-size: 0.73rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+.map-hud-btn.active {
+  background: rgba(255, 107, 26, 0.92);
+  border-color: #ff9457;
+  color: #ffffff;
+}
+
+.map-hud-btn.sim-on {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(16, 185, 129, 0.55);
+  color: #6ee7b7;
+}
+
+.map-zoom-stack {
+  position: absolute;
+  right: 10px;
+  bottom: 28px;
+  z-index: 500;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.map-zoom-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: rgba(15, 19, 26, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+}
+
+.map-passive-banner {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  right: 58px;
+  z-index: 500;
+  background: rgba(14, 17, 22, 0.92);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 107, 26, 0.4);
+  border-radius: 12px;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.passive-banner-text {
+  font-size: 0.75rem;
+  color: #e2e8f0;
+  font-weight: 600;
+}
+
+.passive-banner-btn {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 8px;
+  background: var(--accent-emerald);
+  color: #04150e;
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Custom Map Rider Pins & Alternating Callouts */
+.map-rider-div-icon {
+  background: transparent;
+  border: none;
+}
+
+.map-rider-pin {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.map-pin-beacon-wrap {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.map-pin-heading {
+  position: absolute;
+  inset: 0;
+  color: #10b981;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.8));
+  pointer-events: none;
+}
+
+.map-rider-pin.leader .map-pin-heading {
+  color: #ff6b1a;
+}
+
+.map-rider-pin.tail .map-pin-heading {
+  color: #ef4444;
+}
+
+.map-pin-core {
+  position: relative;
+  z-index: 2;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #10b981;
+  color: #04160f;
+  border: 2.5px solid #0b0d10;
+  font-family: var(--font-display);
+  font-size: 0.76rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.65);
+}
+
+.map-rider-pin.leader .map-pin-core {
+  width: 28px;
+  height: 28px;
+  background: #ff6b1a;
+  color: #ffffff;
+  font-size: 0.82rem;
+}
+
+.map-rider-pin.tail .map-pin-core {
+  width: 26px;
+  height: 26px;
+  background: #ef4444;
+  color: #ffffff;
+}
+
+.map-rider-pin.is-self .map-pin-core {
+  box-shadow: 0 0 0 2.5px #ffffff, 0 4px 12px rgba(0, 0, 0, 0.75);
+}
+
+.map-pin-callout {
+  position: absolute;
+  background: rgba(12, 16, 22, 0.93);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  padding: 3px 7px;
+  white-space: nowrap;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+
+.map-pin-callout.pos-top {
+  bottom: 36px;
+  left: 50%;
+  transform: translateX(-50%);
+  align-items: center;
+}
+
+.map-pin-callout.pos-bottom {
+  top: 36px;
+  left: 50%;
+  transform: translateX(-50%);
+  align-items: center;
+}
+
+.map-pin-callout.pos-left {
+  right: 34px;
+  top: 50%;
+  transform: translateY(-50%);
+  align-items: flex-end;
+}
+
+.map-pin-callout.pos-right {
+  left: 34px;
+  top: 50%;
+  transform: translateY(-50%);
+  align-items: flex-start;
+}
+
+.map-rider-pin.leader .map-pin-callout {
+  border-color: rgba(255, 107, 26, 0.65);
+}
+
+.map-rider-pin.tail .map-pin-callout {
+  border-color: rgba(239, 68, 68, 0.65);
+}
+
+.map-pin-role {
+  font-family: var(--font-display);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #6ee7b7;
+  line-height: 1.15;
+}
+
+.map-rider-pin.leader .map-pin-role {
+  color: #fdba74;
+}
+
+.map-rider-pin.tail .map-pin-role {
+  color: #fca5a5;
+}
+
+.map-pin-name {
+  font-size: 0.64rem;
+  color: #cbd5e1;
+  line-height: 1.15;
+}
+
+.map-axis-span-wrap {
+  background: transparent;
+  border: none;
+}
+
+.map-axis-span-pill {
+  background: rgba(11, 14, 19, 0.93);
+  border: 1.5px solid #10b981;
+  border-radius: 999px;
+  padding: 3px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.65);
+}
+
+.map-axis-span-pill.stretched {
+  border-color: #f59e0b;
+}
+
+.map-axis-span-pill.warning {
+  border-color: #ef4444;
+  background: rgba(34, 11, 14, 0.94);
+}
+
+.axis-pill-title {
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.axis-pill-val {
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.convoy-spike-ghost-wrap {
+  background: transparent;
+  border: none;
+}
+
+.convoy-spike-ghost {
+  background: rgba(127, 29, 29, 0.9);
+  border: 1px dashed #fca5a5;
+  color: #fee2e2;
+  font-size: 0.66rem;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 8px;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+
+/* ---------- 4. 1D Linear Convoy Distance Axis HUD ---------- */
+
+.convoy-axis-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px 14px 14px;
+  box-shadow: var(--shadow-card);
+}
+
+.axis-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.axis-card-title {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+}
+
+.axis-card-badge {
+  font-family: var(--font-display);
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--accent-emerald-soft);
+  color: #6ee7b7;
+}
+
+.axis-card-badge.stretched {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+}
+
+.axis-card-badge.warning {
+  background: var(--accent-crimson-soft);
+  color: #fca5a5;
+}
+
+.linear-axis-track-wrap {
+  position: relative;
+  height: 46px;
+  margin: 0 10px;
+}
+
+.linear-axis-rail {
+  position: absolute;
+  top: 16px;
+  left: 0;
+  right: 0;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ff6b1a 0%, #10b981 55%, #ef4444 100%);
+  opacity: 0.85;
+}
+
+.linear-axis-node {
+  position: absolute;
+  top: 6px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.linear-node-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #10b981;
+  border: 2px solid var(--bg-surface);
+  color: #04160f;
+  font-family: var(--font-display);
+  font-size: 0.7rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+
+.linear-axis-node.leader .linear-node-dot {
+  background: #ff6b1a;
+  color: #ffffff;
+  width: 24px;
+  height: 24px;
+}
+
+.linear-axis-node.tail .linear-node-dot {
+  background: #ef4444;
+  color: #ffffff;
+  width: 24px;
+  height: 24px;
+}
+
+.linear-node-dist {
+  font-family: var(--font-display);
+  font-size: 0.67rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.linear-axis-node.leader .linear-node-dist {
+  color: #fdba74;
+}
+
+.linear-axis-node.tail .linear-node-dist {
+  color: #fca5a5;
+}
+
+.linear-axis-empty {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  text-align: center;
+  padding: 6px 0 2px;
+}
+
+/* ---------- 5. Interactive Convoy Simulator Strip ---------- */
+
+.sim-control-card {
+  background: rgba(255, 107, 26, 0.08);
+  border: 1px solid rgba(255, 107, 26, 0.32);
+  border-radius: var(--radius-md);
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sim-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sim-title {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #fdba74;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.sim-close-btn {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #fca5a5;
+  background: var(--accent-crimson-soft);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  border-radius: 7px;
+  padding: 4px 9px;
+}
+
+.sim-scenario-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+@media (min-width: 480px) {
+  .sim-scenario-grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.sim-btn {
+  min-height: 38px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 0.73rem;
+  font-weight: 700;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.sim-btn.active {
+  background: var(--accent-amber);
+  border-color: #ff9457;
+  color: #ffffff;
+}
+
+/* ---------- 6. Sorted Participant Distance List ---------- */
+
+.filter-stat-pill {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #6ee7b7;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.distance-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.convoy-rider-row {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 11px 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.convoy-rider-row:hover {
+  background: #171c25;
+}
+
+.convoy-rider-row.is-leader {
+  border-color: rgba(255, 107, 26, 0.42);
+  background: linear-gradient(90deg, rgba(255, 107, 26, 0.09) 0%, var(--bg-surface) 60%);
+}
+
+.convoy-rider-row.is-tail {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: linear-gradient(90deg, rgba(239, 68, 68, 0.09) 0%, var(--bg-surface) 60%);
+}
+
+.convoy-rider-row.is-passive {
+  opacity: 0.68;
+  cursor: default;
+}
+
+.rider-row-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.rider-rank-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--accent-emerald-soft);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  color: #6ee7b7;
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.convoy-rider-row.is-leader .rider-rank-badge {
+  background: var(--accent-amber-soft);
+  border-color: rgba(255, 107, 26, 0.5);
+  color: #fdba74;
+}
+
+.convoy-rider-row.is-tail .rider-rank-badge {
+  background: var(--accent-crimson-soft);
+  border-color: rgba(239, 68, 68, 0.5);
+  color: #fca5a5;
+}
+
+.convoy-rider-row.is-passive .rider-rank-badge {
+  background: var(--bg-inset);
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
+}
+
+.rider-row-info {
+  min-width: 0;
+}
+
+.rider-row-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 0.89rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.role-tag {
+  font-size: 0.63rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+
+.role-tag.leader {
+  background: var(--accent-amber-soft);
+  color: #fdba74;
+}
+
+.role-tag.tail {
+  background: var(--accent-crimson-soft);
+  color: #fca5a5;
+}
+
+.role-tag.self {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text-secondary);
+}
+
+.role-tag.passive {
+  background: var(--bg-inset);
+  color: var(--text-muted);
+}
+
+.rider-row-meta {
+  font-size: 0.73rem;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.rider-row-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  text-align: right;
+}
+
+.distance-readout {
+  font-family: var(--font-display);
+  font-size: 1.14rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #6ee7b7;
+  line-height: 1.1;
+}
+
+.convoy-rider-row.is-leader .distance-readout {
+  color: #fdba74;
+  font-size: 0.95rem;
+}
+
+.convoy-rider-row.is-tail .distance-readout {
+  color: #fca5a5;
+}
+
+.promote-leader-btn {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.promote-leader-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}

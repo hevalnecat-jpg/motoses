@@ -148,6 +148,7 @@ export class MotoMqttSignaling {
 
     this.closed = false;
     this.connected = false;
+    this.leaderOverrideId = null;
     this.peers = new Map(); // peerId -> { info, lastSeen }
 
     this.pingTimer = null;
@@ -157,11 +158,12 @@ export class MotoMqttSignaling {
     this.lastPingSentAt = 0;
   }
 
-  async connect({ roomCode, name, pin, profile, aiOutgoing, muted }) {
+  async connect({ roomCode, name, pin, profile, aiOutgoing, muted, trackingActive }) {
     this.closed = false;
     this.roomCode = roomCode;
     this.pin = pin || '';
     this.joinedAt = Date.now();
+    this.leaderOverrideId = null;
     this.selfMeta = {
       id: this.selfId,
       name,
@@ -169,6 +171,7 @@ export class MotoMqttSignaling {
       aiOutgoing: aiOutgoing !== false,
       muted: Boolean(muted),
       speaking: false,
+      trackingActive: trackingActive !== false,
       joinedAt: this.joinedAt
     };
 
@@ -298,6 +301,7 @@ export class MotoMqttSignaling {
       roomCode: this.roomCode,
       requiresPin: Boolean(this.pin),
       isLeader: true,
+      leaderId: this.selfId,
       peers: []
     });
 
@@ -312,7 +316,8 @@ export class MotoMqttSignaling {
       if (!this.connected) return;
       this._publish(`${this.topicPrefix}/room`, {
         type: 'heartbeat',
-        peer: this.selfMeta
+        peer: this.selfMeta,
+        leaderOverrideId: this.leaderOverrideId
       });
     }, 6000);
 
@@ -360,21 +365,30 @@ export class MotoMqttSignaling {
         if (!peer || !peer.id || peer.id === this.selfId) return;
         const existed = this.peers.has(peer.id);
         this.peers.set(peer.id, { info: { ...peer, isLeader: false }, lastSeen: Date.now() });
+        if (
+          msg.leaderOverrideId &&
+          (msg.leaderOverrideId === this.selfId || this.peers.has(msg.leaderOverrideId))
+        ) {
+          this.leaderOverrideId = msg.leaderOverrideId;
+        }
         this._recomputeLeader();
 
         if (!existed) {
           const leaderId = this._getLeaderId();
           this.onEvent({
             type: 'peer-joined',
+            leaderId,
             peer: { ...peer, isLeader: peer.id === leaderId }
           });
         }
-        // Reply immediately with welcome so newcomer learns about us within ~100ms
+        // Reply immediately with welcome + current GPS sync so newcomer learns about us within ~100ms
         if (msg.type === 'hello') {
           this._publish(`${this.topicPrefix}/to/${peer.id}`, {
             type: 'welcome',
-            peer: this.selfMeta
+            peer: this.selfMeta,
+            leaderOverrideId: this.leaderOverrideId
           });
+          this.onEvent({ type: 'request-gps-sync', targetId: peer.id });
         }
         break;
       }
@@ -402,6 +416,36 @@ export class MotoMqttSignaling {
         break;
       }
 
+      case 'convoy-gps': {
+        if (!msg.peerId || msg.peerId === this.selfId) return;
+        const rec = this.peers.get(msg.peerId);
+        if (rec) {
+          rec.lastSeen = Date.now();
+          rec.info.trackingActive = true;
+        }
+        this.onEvent(msg);
+        break;
+      }
+
+      case 'convoy-tracking': {
+        if (!msg.peerId || msg.peerId === this.selfId) return;
+        const rec = this.peers.get(msg.peerId);
+        if (rec) {
+          rec.lastSeen = Date.now();
+          rec.info.trackingActive = Boolean(msg.trackingActive);
+        }
+        this.onEvent(msg);
+        break;
+      }
+
+      case 'leader-changed': {
+        if (msg.leaderId) {
+          this.leaderOverrideId = msg.leaderId;
+          this._recomputeLeader(msg.leaderName);
+        }
+        break;
+      }
+
       case 'webrtc-offer':
       case 'webrtc-answer':
       case 'webrtc-ice':
@@ -418,6 +462,12 @@ export class MotoMqttSignaling {
   }
 
   _getLeaderId() {
+    if (
+      this.leaderOverrideId &&
+      (this.leaderOverrideId === this.selfId || this.peers.has(this.leaderOverrideId))
+    ) {
+      return this.leaderOverrideId;
+    }
     let bestId = this.selfId;
     let bestTs = this.joinedAt;
     for (const [id, rec] of this.peers.entries()) {
@@ -430,17 +480,18 @@ export class MotoMqttSignaling {
     return bestId;
   }
 
-  _recomputeLeader() {
+  _recomputeLeader(leaderName) {
     const leaderId = this._getLeaderId();
     for (const [id, rec] of this.peers.entries()) {
       rec.info.isLeader = id === leaderId;
     }
-    this.onEvent({ type: 'leader-sync', leaderId });
+    this.onEvent({ type: 'leader-sync', leaderId, leaderName });
   }
 
   _removePeer(peerId, reason) {
     if (!this.peers.has(peerId)) return;
     this.peers.delete(peerId);
+    if (this.leaderOverrideId === peerId) this.leaderOverrideId = null;
     const leaderId = this._getLeaderId();
     for (const [id, rec] of this.peers.entries()) {
       rec.info.isLeader = id === leaderId;
@@ -474,6 +525,43 @@ export class MotoMqttSignaling {
       muted: this.selfMeta ? this.selfMeta.muted : false,
       profile: this.selfMeta ? this.selfMeta.profile : 'standard',
       aiOutgoing: this.selfMeta ? this.selfMeta.aiOutgoing : true
+    });
+  }
+
+  sendConvoyGps(sample) {
+    if (!sample || typeof sample.lat !== 'number' || typeof sample.lon !== 'number') return;
+    if (this.selfMeta) this.selfMeta.trackingActive = true;
+    this._publish(`${this.topicPrefix}/room`, {
+      type: 'convoy-gps',
+      peerId: this.selfId,
+      name: this.selfMeta ? this.selfMeta.name : 'Sürücü',
+      lat: Number(sample.lat.toFixed(7)),
+      lon: Number(sample.lon.toFixed(7)),
+      accuracy: Math.round(sample.accuracy || 10),
+      speed: typeof sample.speedMps === 'number' ? Number(sample.speedMps.toFixed(2)) : null,
+      heading: typeof sample.headingDeg === 'number' ? Math.round(sample.headingDeg) : null,
+      ts: sample.ts || Date.now()
+    });
+  }
+
+  sendConvoyTracking(trackingActive) {
+    const active = Boolean(trackingActive);
+    if (this.selfMeta) this.selfMeta.trackingActive = active;
+    this._publish(`${this.topicPrefix}/room`, {
+      type: 'convoy-tracking',
+      peerId: this.selfId,
+      trackingActive: active
+    });
+  }
+
+  assignLeader(targetId, leaderName = '') {
+    if (this._getLeaderId() !== this.selfId) return;
+    this.leaderOverrideId = targetId;
+    this._recomputeLeader(leaderName);
+    this._publish(`${this.topicPrefix}/room`, {
+      type: 'leader-changed',
+      leaderId: targetId,
+      leaderName
     });
   }
 
