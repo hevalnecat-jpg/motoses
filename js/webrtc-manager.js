@@ -2,7 +2,7 @@
  * MotoSes Mesh WebRTC & Dual-Mode Signaling Manager
  * - Auto-selects native Node.js WebSocket (/ws) OR Serverless MQTT-WSS (for GitHub Pages / static HTTPS)
  * - Perfect Negotiation pattern (zero offer glare when riders join concurrently)
- * - Opus voice SDP tuning: usedtx=1, useinbandfec=1, stereo=0, maxaveragebitrate=28000
+ * - Opus voice SDP tuning: usedtx=0 (no word chopping), useinbandfec=1, stereo=0, maxaveragebitrate=36000
  * - Automatic reconnection & WebRTC ICE restart for tunnels / cellular drops
  */
 
@@ -23,12 +23,13 @@ function optimizeOpusSdp(sdp) {
   if (!opusPayload) return sdp;
 
   const targetParams = {
-    minptime: '10',
+    minptime: '20',
     useinbandfec: '1',
-    usedtx: '1',
+    usedtx: '0',
     stereo: '0',
     'sprop-stereo': '0',
-    maxaveragebitrate: '28000',
+    maxaveragebitrate: '36000',
+    maxplaybackrate: '48000',
     cbr: '0'
   };
 
@@ -425,6 +426,13 @@ export class MotoWebRTCManager {
     };
 
     pc.ontrack = (event) => {
+      try {
+        if (event.receiver && 'playoutDelayHint' in event.receiver) {
+          event.receiver.playoutDelayHint = 0.06;
+        }
+      } catch {
+        // Not supported on all browsers
+      }
       const stream = (event.streams && event.streams[0]) || new MediaStream([event.track]);
       if (peerRecord.remoteStream !== stream) {
         peerRecord.remoteStream = stream;

@@ -1,14 +1,21 @@
 /**
- * MotoSes RNNoise v0.2 AudioWorkletProcessor
- * - Runs RNNoise v0.2 WebAssembly neural denoiser (80+ dB wind/engine suppression)
- * - Automatic sample-rate adaptation (native 48 kHz or resampled Bluetooth HFP 44.1 / 16 kHz)
- * - Hybrid Neural VAD + RMS Smart Noise Gate with smooth click-free attack/hold/release
- * - Supports Outgoing (VOX / PTT / Tap-to-Talk / Mute) and Incoming (Per-Peer AI Cleaner) modes
+ * MotoSes RNNoise v0.2 AudioWorkletProcessor (v3 — "Kesintisiz İnsan Sesi")
+ *
+ * - RNNoise v0.2 WebAssembly neural denoiser (wind / engine / tire noise removal)
+ * - Automatic sample-rate adaptation (48 kHz native or resampled Bluetooth HFP 44.1 / 16 kHz)
+ * - Speech-first smart gate designed NOT to chop words:
+ *     • 30 ms lookahead: the gate opens before the first syllable reaches the output
+ *     • Hysteresis: opening needs a confident voice decision, staying open needs much less
+ *     • Long hold (~0.5 s) + slow 180 ms release so pauses between words are not cut
+ *     • Soft floor (-34 dB) instead of hard digital silence in VOX mode (no "pumping")
+ * - Zero allocations inside the audio callback (prevents GC hiccups on phones)
+ * - Roles: 'outgoing' (VOX / PTT / Tap / Mute), 'incoming' (optional cleaner, never gates), 'lab'
  */
 
 const FRAME_SIZE = 480; // RNNoise requires 480 samples (10 ms @ 48 kHz)
 const INT16_SCALE = 32768.0;
 const INV_INT16_SCALE = 1.0 / 32768.0;
+const LOOKAHEAD_FRAMES = 3; // 30 ms
 
 class RingBuffer {
   constructor(capacity) {
@@ -21,7 +28,6 @@ class RingBuffer {
 
   push(sample) {
     if (this.count >= this.cap) {
-      // Overwrite oldest sample on overflow to prevent drift
       this.readIdx = (this.readIdx + 1) % this.cap;
       this.count--;
     }
@@ -50,30 +56,34 @@ class MotoSesRnnoiseProcessor extends AudioWorkletProcessor {
 
     this.role = opts.role || 'outgoing'; // 'outgoing' | 'incoming' | 'lab'
     this.aiEnabled = opts.aiEnabled !== false;
-    this.gateEnabled = opts.gateEnabled !== false;
+    this.gateEnabled = this.role === 'incoming' ? false : opts.gateEnabled !== false;
     this.mode = opts.mode || 'vox'; // 'vox' | 'ptt' | 'tap'
     this.muted = Boolean(opts.muted);
     this.pttPressed = false;
     this.tapActive = false;
     this.tapHadSpeech = false;
     this.tapSilenceFrames = 0;
-    this.tapAutoCloseFrames = 240; // ~2.4 seconds (240 * 10ms)
+    this.tapAutoCloseFrames = 260; // ~2.6 s of silence after speech
 
-    // Neural VAD & Gate tuning
-    this.vadThreshold = typeof opts.vadThreshold === 'number' ? opts.vadThreshold : (this.role === 'incoming' ? 0.30 : 0.62);
-    this.rmsFloor = typeof opts.rmsFloor === 'number' ? opts.rmsFloor : (this.role === 'incoming' ? 0.0025 : 0.005);
-    this.holdFrames = typeof opts.holdFrames === 'number' ? opts.holdFrames : (this.role === 'incoming' ? 55 : 44);
-    this.attenuationFloor = this.role === 'incoming' ? 0.0 : 0.0; // Pure silence when closed
+    // Speech gate tuning
+    this.vadThreshold = typeof opts.vadThreshold === 'number' ? opts.vadThreshold : 0.5;
+    this.rmsFloor = typeof opts.rmsFloor === 'number' ? opts.rmsFloor : 0.003;
+    this.holdFrames = typeof opts.holdFrames === 'number' ? opts.holdFrames : 55;
+    this.softFloor = typeof opts.softFloor === 'number' ? opts.softFloor : 0.02; // -34 dB
+    this.dryMix = typeof opts.dryMix === 'number' ? opts.dryMix : 0.0;
 
-    // Envelope state (per-sample smoothing)
+    // Envelope state
     this.currentGain = 0.0;
     this.targetGain = 0.0;
     this.holdCounter = 0;
     this.vadSmooth = 0.0;
+    this.gateOpen = false;
     this.isTransmitting = false;
     this.lastTransmitting = false;
+    this.attackStep = 1 / (0.004 * 48000); // ~4 ms fade-in (happens inside lookahead)
+    this.releaseStep = 1 / (0.18 * 48000); // ~180 ms fade-out
 
-    // Sample-rate adaptation (48kHz native vs resampled Bluetooth HFP)
+    // Sample-rate adaptation
     this.nativeRate = sampleRate;
     this.needsResample = this.nativeRate !== 48000;
     this.inStep = this.nativeRate / 48000;
@@ -82,16 +92,24 @@ class MotoSesRnnoiseProcessor extends AudioWorkletProcessor {
     this.outPhase = 0;
     this.prevInSample = 0;
     this.prevOutSample = 0;
-    this.rawInQueue = [];
+    this.rawIn = new Float32Array(1024);
+    this.rawInLen = 0;
 
-    // 48kHz framing buffers
+    // 48 kHz framing + preallocated work buffers (no GC in audio thread)
     this.frameIn = new Float32Array(FRAME_SIZE);
     this.frameInPos = 0;
-    this.outRing = new RingBuffer(Math.max(4096, Math.ceil(this.nativeRate * 0.2)));
-    // Pre-prime output ring with 12ms latency cushion to avoid underrun clicks
+    this.processed = new Float32Array(FRAME_SIZE);
+    this.gated = new Float32Array(FRAME_SIZE);
+    this.delayLine = new Float32Array(FRAME_SIZE * LOOKAHEAD_FRAMES);
+    this.dryDelay = new Float32Array(FRAME_SIZE * LOOKAHEAD_FRAMES);
+    this.delayPos = 0; // frame slot index
+    this.useLookahead = this.role !== 'incoming';
+
+    this.outRing = new RingBuffer(Math.max(8192, Math.ceil(this.nativeRate * 0.25)));
+    // Latency cushion (~12 ms) so frame-boundary jitter never underruns
     this.outRing.pushZeros(Math.ceil(this.nativeRate * 0.012));
 
-    // Telemetry accumulators (~15 Hz updates)
+    // Telemetry (~15 Hz)
     this.telemetryCounter = 0;
     this.telemetryInterval = Math.max(1, Math.round(this.nativeRate / 128 / 15));
     this.lastInputRms = 0;
@@ -99,19 +117,17 @@ class MotoSesRnnoiseProcessor extends AudioWorkletProcessor {
     this.lastReductionDb = 0;
     this.lastVad = 0;
 
-    // WASM RNNoise v0.2 state
+    // WASM state
     this.wasmReady = false;
     this.destroyed = false;
     this.memory = null;
+    this.heap = null;
     this.exp = null;
     this.rnnoiseState = 0;
     this.inPtr = 0;
     this.outPtr = 0;
 
-    if (opts.wasmBytes) {
-      this._initWasm(opts.wasmBytes);
-    }
-
+    if (opts.wasmBytes) this._initWasm(opts.wasmBytes);
     this.port.onmessage = (event) => this._handleMessage(event.data);
   }
 
@@ -127,8 +143,7 @@ class MotoSesRnnoiseProcessor extends AudioWorkletProcessor {
             try {
               const delta = requestedSize - memoryRef.buffer.byteLength;
               if (delta <= 0) return 1;
-              const pages = (delta + 65535) >>> 16;
-              memoryRef.grow(pages);
+              memoryRef.grow((delta + 65535) >>> 16);
               return 1;
             } catch {
               return 0;
@@ -145,12 +160,13 @@ class MotoSesRnnoiseProcessor extends AudioWorkletProcessor {
       this.memory = exp.c;
       this.exp = exp;
 
-      // RNNoise v0.2 export mapping (verified from @jitsi/rnnoise-wasm rnnoise-sync.js):
-      // c: memory, d: ctors, e: malloc, f: free, g: rnnoise_init, h: rnnoise_create, i: rnnoise_destroy, j: rnnoise_process_frame
+      // RNNoise v0.2 export map (@jitsi/rnnoise-wasm rnnoise-sync.js):
+      // c memory, d ctors, e malloc, f free, g init, h create, i destroy, j process_frame
       exp.d();
       this.rnnoiseState = exp.h(0);
       this.inPtr = exp.e(FRAME_SIZE * 4);
       this.outPtr = exp.e(FRAME_SIZE * 4);
+      this.heap = new Float32Array(this.memory.buffer);
       this.wasmReady = true;
 
       this.port.postMessage({ type: 'ready', sampleRate: this.nativeRate });
@@ -164,7 +180,7 @@ class MotoSesRnnoiseProcessor extends AudioWorkletProcessor {
     switch (msg.type) {
       case 'config': {
         if (typeof msg.aiEnabled === 'boolean') this.aiEnabled = msg.aiEnabled;
-        if (typeof msg.gateEnabled === 'boolean') this.gateEnabled = msg.gateEnabled;
+        if (typeof msg.gateEnabled === 'boolean' && this.role !== 'incoming') this.gateEnabled = msg.gateEnabled;
         if (typeof msg.mode === 'string') {
           this.mode = msg.mode;
           if (this.mode !== 'tap') {
@@ -175,22 +191,22 @@ class MotoSesRnnoiseProcessor extends AudioWorkletProcessor {
         }
         if (typeof msg.muted === 'boolean') this.muted = msg.muted;
         if (typeof msg.vadThreshold === 'number') this.vadThreshold = Math.max(0.05, Math.min(0.95, msg.vadThreshold));
-        if (typeof msg.rmsFloor === 'number') this.rmsFloor = Math.max(0.0005, Math.min(0.08, msg.rmsFloor));
-        if (typeof msg.holdFrames === 'number') this.holdFrames = Math.max(10, Math.min(150, msg.holdFrames));
+        if (typeof msg.rmsFloor === 'number') this.rmsFloor = Math.max(0.0003, Math.min(0.08, msg.rmsFloor));
+        if (typeof msg.holdFrames === 'number') this.holdFrames = Math.max(15, Math.min(200, msg.holdFrames));
+        if (typeof msg.softFloor === 'number') this.softFloor = Math.max(0, Math.min(0.2, msg.softFloor));
+        if (typeof msg.dryMix === 'number') this.dryMix = Math.max(0, Math.min(0.5, msg.dryMix));
         if (typeof msg.tapAutoCloseFrames === 'number') this.tapAutoCloseFrames = msg.tapAutoCloseFrames;
         break;
       }
-      case 'ptt': {
+      case 'ptt':
         this.pttPressed = Boolean(msg.pressed);
         break;
-      }
-      case 'tap': {
+      case 'tap':
         this.tapActive = Boolean(msg.active);
         this.tapHadSpeech = false;
         this.tapSilenceFrames = 0;
         break;
-      }
-      case 'destroy': {
+      case 'destroy':
         this.destroyed = true;
         if (this.wasmReady && this.exp) {
           try {
@@ -198,179 +214,177 @@ class MotoSesRnnoiseProcessor extends AudioWorkletProcessor {
             if (this.inPtr) this.exp.f(this.inPtr);
             if (this.outPtr) this.exp.f(this.outPtr);
           } catch {
-            // ignore cleanup error
+            // ignore
           }
           this.wasmReady = false;
         }
         break;
-      }
       default:
         break;
     }
   }
 
-  _process48kFrame() {
-    // Compute raw input RMS before AI processing
-    let inSq = 0;
-    for (let i = 0; i < FRAME_SIZE; i++) {
-      const s = this.frameIn[i];
-      inSq += s * s;
+  /** Voice decision with hysteresis + hold. Returns true while speech (or its tail) is present. */
+  _speechGate(vad, inRms) {
+    const openThr = this.vadThreshold;
+    const closeThr = Math.max(0.08, openThr * 0.45);
+    const loud = inRms >= this.rmsFloor;
+
+    if (!this.gateOpen) {
+      if ((vad >= openThr || this.vadSmooth >= openThr) && loud) {
+        this.gateOpen = true;
+        this.holdCounter = this.holdFrames;
+      }
+    } else if (this.vadSmooth >= closeThr || vad >= openThr) {
+      this.holdCounter = this.holdFrames; // still talking (incl. soft consonants)
+    } else if (this.holdCounter > 0) {
+      this.holdCounter--;
+    } else {
+      this.gateOpen = false;
     }
+    return this.gateOpen;
+  }
+
+  _process48kFrame() {
+    const frameIn = this.frameIn;
+    let inSq = 0;
+    for (let i = 0; i < FRAME_SIZE; i++) inSq += frameIn[i] * frameIn[i];
     const inRms = Math.sqrt(inSq / FRAME_SIZE);
     this.lastInputRms = inRms;
 
     let vad = 0;
-    let processed = this.frameIn;
+    const processed = this.processed;
 
     if (this.wasmReady) {
-      const heap = new Float32Array(this.memory.buffer);
+      if (this.heap.buffer !== this.memory.buffer) this.heap = new Float32Array(this.memory.buffer);
+      const heap = this.heap;
       const inOff = this.inPtr >> 2;
       const outOff = this.outPtr >> 2;
-
-      for (let i = 0; i < FRAME_SIZE; i++) {
-        heap[inOff + i] = this.frameIn[i] * INT16_SCALE;
-      }
-
+      for (let i = 0; i < FRAME_SIZE; i++) heap[inOff + i] = frameIn[i] * INT16_SCALE;
       vad = this.exp.j(this.rnnoiseState, this.outPtr, this.inPtr);
-
+      if (this.heap.buffer !== this.memory.buffer) this.heap = new Float32Array(this.memory.buffer);
       if (this.aiEnabled) {
-        const heapAfter = new Float32Array(this.memory.buffer);
-        processed = new Float32Array(FRAME_SIZE);
-        for (let i = 0; i < FRAME_SIZE; i++) {
-          processed[i] = heapAfter[outOff + i] * INV_INT16_SCALE;
-        }
+        const h = this.heap;
+        const mix = this.dryMix;
+        for (let i = 0; i < FRAME_SIZE; i++) processed[i] = h[outOff + i] * INV_INT16_SCALE + frameIn[i] * mix;
+      } else {
+        processed.set(frameIn);
       }
     } else {
-      // Fallback VAD heuristic before WASM finishes compiling (~15ms)
+      processed.set(frameIn);
       vad = inRms > this.rmsFloor * 2 ? 0.7 : 0.0;
     }
 
-    // Smooth VAD quickly upward (instant speech catch), moderately downward
-    if (vad > this.vadSmooth) {
-      this.vadSmooth = this.vadSmooth * 0.35 + vad * 0.65;
-    } else {
-      this.vadSmooth = this.vadSmooth * 0.78 + vad * 0.22;
-    }
+    // Fast attack / slow decay VAD smoothing
+    if (vad > this.vadSmooth) this.vadSmooth = this.vadSmooth * 0.3 + vad * 0.7;
+    else this.vadSmooth = this.vadSmooth * 0.86 + vad * 0.14;
     this.lastVad = vad;
 
-    // Determine gate target gain based on role and speaking mode
-    const speechDetected = this.vadSmooth >= this.vadThreshold && inRms >= this.rmsFloor;
+    // ---- Decide gate target ----
     let shouldOpen = false;
+    let floor = 0;
+    const speech = this._speechGate(vad, inRms);
 
     if (this.muted) {
       shouldOpen = false;
+      this.gateOpen = false;
       this.holdCounter = 0;
     } else if (this.role === 'incoming') {
-      if (!this.gateEnabled || !this.aiEnabled) {
+      shouldOpen = true; // incoming audio is never gated (sender already gated it)
+    } else if (this.mode === 'ptt') {
+      shouldOpen = this.pttPressed;
+    } else if (this.mode === 'tap') {
+      if (this.tapActive) {
         shouldOpen = true;
-      } else if (speechDetected || vad >= this.vadThreshold) {
-        shouldOpen = true;
-        this.holdCounter = this.holdFrames;
-      } else if (this.holdCounter > 0) {
-        shouldOpen = true;
-        this.holdCounter--;
-      } else {
-        shouldOpen = false;
+        if (speech && vad >= this.vadThreshold * 0.6) {
+          this.tapHadSpeech = true;
+          this.tapSilenceFrames = 0;
+        } else if (!speech) {
+          this.tapSilenceFrames++;
+          const limit = this.tapHadSpeech ? this.tapAutoCloseFrames : Math.max(this.tapAutoCloseFrames, 450);
+          if (this.tapSilenceFrames >= limit) {
+            this.tapActive = false;
+            this.tapHadSpeech = false;
+            this.tapSilenceFrames = 0;
+            shouldOpen = false;
+            this.port.postMessage({ type: 'tap-auto-closed' });
+          }
+        }
       }
     } else {
-      // Outgoing or Lab mode
-      if (this.mode === 'ptt') {
-        shouldOpen = this.pttPressed;
-      } else if (this.mode === 'tap') {
-        if (this.tapActive) {
-          shouldOpen = true;
-          if (speechDetected) {
-            this.tapHadSpeech = true;
-            this.tapSilenceFrames = 0;
-          } else {
-            this.tapSilenceFrames++;
-            // Allow 4.5s wait if rider hasn't spoken yet, or tapAutoCloseFrames after speech stops
-            const limit = this.tapHadSpeech ? this.tapAutoCloseFrames : Math.max(this.tapAutoCloseFrames, 450);
-            if (this.tapSilenceFrames >= limit) {
-              this.tapActive = false;
-              this.tapHadSpeech = false;
-              this.tapSilenceFrames = 0;
-              shouldOpen = false;
-              this.port.postMessage({ type: 'tap-auto-closed' });
-            }
-          }
-        } else {
-          shouldOpen = false;
-        }
-      } else {
-        // VOX (Otomatik Konuşma Algılama)
-        if (!this.gateEnabled) {
-          shouldOpen = true;
-        } else if (speechDetected) {
-          shouldOpen = true;
-          this.holdCounter = this.holdFrames;
-        } else if (this.holdCounter > 0) {
-          shouldOpen = true;
-          this.holdCounter--;
-        } else {
-          shouldOpen = false;
-        }
-      }
+      // VOX
+      shouldOpen = !this.gateEnabled || speech;
+      floor = this.aiEnabled ? this.softFloor : 0;
     }
 
-    this.targetGain = shouldOpen ? 1.0 : this.attenuationFloor;
+    this.targetGain = shouldOpen ? 1.0 : floor;
     this.isTransmitting = shouldOpen;
-
     if (this.isTransmitting !== this.lastTransmitting) {
       this.lastTransmitting = this.isTransmitting;
-      this.port.postMessage({
-        type: 'tx-state',
-        transmitting: this.isTransmitting
-      });
+      this.port.postMessage({ type: 'tx-state', transmitting: this.isTransmitting });
     }
 
-    // Apply click-free per-sample gain envelope & compute output RMS
-    // Fast 10ms attack (~0.002/sample), silky 160ms release (~0.00013/sample)
-    const attackCoeff = 0.006;
-    const releaseCoeff = 0.00045;
-    let outSq = 0;
-    const gatedFrame = new Float32Array(FRAME_SIZE);
-
-    for (let i = 0; i < FRAME_SIZE; i++) {
-      if (this.currentGain < this.targetGain) {
-        this.currentGain = Math.min(this.targetGain, this.currentGain + attackCoeff);
-      } else if (this.currentGain > this.targetGain) {
-        this.currentGain = Math.max(this.targetGain, this.currentGain - releaseCoeff);
+    // ---- Lookahead: gain decided now is applied to audio from 30 ms ago ----
+    let src = processed;
+    if (this.useLookahead) {
+      const off = this.delayPos * FRAME_SIZE;
+      const gated = this.gated;
+      for (let i = 0; i < FRAME_SIZE; i++) {
+        gated[i] = this.delayLine[off + i];
+        this.delayLine[off + i] = processed[i];
       }
-      const s = processed[i] * this.currentGain;
-      gatedFrame[i] = s;
+      this.delayPos = (this.delayPos + 1) % LOOKAHEAD_FRAMES;
+      src = gated;
+    }
+
+    // ---- Smooth gain envelope ----
+    const out = this.gated;
+    let outSq = 0;
+    let g = this.currentGain;
+    const tgt = this.targetGain;
+    const up = this.attackStep;
+    const down = this.releaseStep;
+    for (let i = 0; i < FRAME_SIZE; i++) {
+      if (g < tgt) g = g + up > tgt ? tgt : g + up;
+      else if (g > tgt) g = g - down < tgt ? tgt : g - down;
+      const s = src[i] * g;
+      out[i] = s;
       outSq += s * s;
     }
+    this.currentGain = g;
 
     const outRms = Math.sqrt(outSq / FRAME_SIZE);
     this.lastOutputRms = outRms;
-
     if (inRms > 0.0003) {
-      const ratio = inRms / Math.max(0.00002, outRms);
-      const db = Math.max(0, Math.min(60, 20 * Math.log10(ratio)));
+      const db = Math.max(0, Math.min(60, 20 * Math.log10(inRms / Math.max(0.00002, outRms))));
       this.lastReductionDb = this.lastReductionDb * 0.7 + db * 0.3;
     } else {
-      this.lastReductionDb = this.lastReductionDb * 0.85;
+      this.lastReductionDb *= 0.85;
     }
 
-    // Push processed 48kHz samples into output ring (resampling back if needed)
+    // ---- Output (resample back if needed) ----
     if (!this.needsResample) {
-      for (let i = 0; i < FRAME_SIZE; i++) {
-        this.outRing.push(gatedFrame[i]);
-      }
+      for (let i = 0; i < FRAME_SIZE; i++) this.outRing.push(out[i]);
     } else {
-      // Resample 48kHz -> nativeRate via linear interpolation
       let pos = this.outPhase;
       while (pos < FRAME_SIZE) {
         const idx = Math.floor(pos);
         const frac = pos - idx;
-        const s0 = idx === 0 ? this.prevOutSample : gatedFrame[idx - 1];
-        const s1 = gatedFrame[idx];
+        const s0 = idx === 0 ? this.prevOutSample : out[idx - 1];
+        const s1 = out[idx];
         this.outRing.push(s0 + (s1 - s0) * frac);
         pos += this.outStep;
       }
       this.outPhase = pos - FRAME_SIZE;
-      this.prevOutSample = gatedFrame[FRAME_SIZE - 1];
+      this.prevOutSample = out[FRAME_SIZE - 1];
+    }
+  }
+
+  _pushFrameSample(s) {
+    this.frameIn[this.frameInPos++] = s;
+    if (this.frameInPos === FRAME_SIZE) {
+      this._process48kFrame();
+      this.frameInPos = 0;
     }
   }
 
@@ -382,73 +396,52 @@ class MotoSesRnnoiseProcessor extends AudioWorkletProcessor {
     if (!output || !output[0]) return true;
 
     const outChan = output[0];
-    const blockLen = outChan.length; // usually 128
+    const blockLen = outChan.length;
 
-    if (!input || !input[0]) {
-      outChan.fill(0);
-      return true;
-    }
+    if (input && input[0]) {
+      const chan0 = input[0];
+      const chan1 = input.length > 1 ? input[1] : null;
 
-    // Downmix to mono if stereo input
-    const chan0 = input[0];
-    const chan1 = input.length > 1 ? input[1] : null;
-
-    if (!this.needsResample) {
-      for (let i = 0; i < blockLen; i++) {
-        const s = chan1 ? 0.5 * (chan0[i] + chan1[i]) : chan0[i];
-        this.frameIn[this.frameInPos++] = s;
-        if (this.frameInPos === FRAME_SIZE) {
-          this._process48kFrame();
-          this.frameInPos = 0;
+      if (!this.needsResample) {
+        for (let i = 0; i < blockLen; i++) {
+          this._pushFrameSample(chan1 ? 0.5 * (chan0[i] + chan1[i]) : chan0[i]);
+        }
+      } else {
+        const raw = this.rawIn;
+        let n = 0;
+        for (let i = 0; i < blockLen && n < raw.length; i++) {
+          raw[n++] = chan1 ? 0.5 * (chan0[i] + chan1[i]) : chan0[i];
+        }
+        while (this.inPhase < n) {
+          const idx = Math.floor(this.inPhase);
+          const frac = this.inPhase - idx;
+          const s0 = idx === 0 ? this.prevInSample : raw[idx - 1];
+          const s1 = raw[idx];
+          this._pushFrameSample(s0 + (s1 - s0) * frac);
+          this.inPhase += this.inStep;
+        }
+        if (n > 0) {
+          this.prevInSample = raw[n - 1];
+          this.inPhase -= n;
         }
       }
     } else {
-      // Linear resample nativeRate -> 48kHz
-      for (let i = 0; i < blockLen; i++) {
-        const s = chan1 ? 0.5 * (chan0[i] + chan1[i]) : chan0[i];
-        this.rawInQueue.push(s);
-      }
-
-      while (this.inPhase < this.rawInQueue.length) {
-        const idx = Math.floor(this.inPhase);
-        const frac = this.inPhase - idx;
-        const s0 = idx === 0 ? this.prevInSample : this.rawInQueue[idx - 1];
-        const s1 = this.rawInQueue[idx];
-        this.frameIn[this.frameInPos++] = s0 + (s1 - s0) * frac;
-        if (this.frameInPos === FRAME_SIZE) {
-          this._process48kFrame();
-          this.frameInPos = 0;
-        }
-        this.inPhase += this.inStep;
-      }
-
-      if (this.rawInQueue.length > 0) {
-        this.prevInSample = this.rawInQueue[this.rawInQueue.length - 1];
-        this.inPhase -= this.rawInQueue.length;
-        this.rawInQueue.length = 0;
-      }
+      // No input connected yet: keep the clock running with silence
+      for (let i = 0; i < blockLen; i++) this._pushFrameSample(0);
     }
 
-    // Drain output ring to all output channels
-    for (let i = 0; i < blockLen; i++) {
-      outChan[i] = this.outRing.pop();
-    }
-    for (let c = 1; c < output.length; c++) {
-      output[c].set(outChan);
-    }
+    for (let i = 0; i < blockLen; i++) outChan[i] = this.outRing.pop();
+    for (let c = 1; c < output.length; c++) output[c].set(outChan);
 
-    // Post periodic telemetry (~15 Hz)
     this.telemetryCounter++;
     if (this.telemetryCounter >= this.telemetryInterval) {
       this.telemetryCounter = 0;
-      const inputDb = 20 * Math.log10(Math.max(0.00003, this.lastInputRms));
-      const outputDb = 20 * Math.log10(Math.max(0.00003, this.lastOutputRms));
       this.port.postMessage({
         type: 'telemetry',
         vad: this.lastVad,
         vadSmooth: this.vadSmooth,
-        inputDb,
-        outputDb,
+        inputDb: 20 * Math.log10(Math.max(0.00003, this.lastInputRms)),
+        outputDb: 20 * Math.log10(Math.max(0.00003, this.lastOutputRms)),
         reductionDb: this.lastReductionDb,
         transmitting: this.isTransmitting,
         gateGain: this.currentGain
