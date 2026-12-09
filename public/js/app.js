@@ -161,7 +161,7 @@ const state = {
   pttPressed: false,
   tapActive: false,
   aiOutgoing: true,
-  aiIncoming: true,
+  aiIncoming: false,
   gateEnabled: true,
   rogerBeep: true,
   wakeLockActive: false,
@@ -506,7 +506,10 @@ const webrtc = new MotoWebRTCManager({
     peer.speaking = Boolean(msg.speaking);
     peer.muted = Boolean(msg.muted);
     if (msg.profile) peer.profile = msg.profile;
-    if (typeof msg.aiOutgoing === 'boolean') peer.aiOutgoing = msg.aiOutgoing;
+    if (typeof msg.aiOutgoing === 'boolean') {
+      peer.aiOutgoing = msg.aiOutgoing;
+      audioEngine.setPeerSenderClean(msg.peerId, msg.aiOutgoing);
+    }
     updateActiveSpeakerUI();
     renderRidersList();
   },
@@ -553,6 +556,7 @@ const webrtc = new MotoWebRTCManager({
       await audioEngine.attachRemotePeer(peerId, stream);
       const peer = state.peers.get(peerId);
       if (peer) {
+        audioEngine.setPeerSenderClean(peerId, peer.aiOutgoing !== false);
         audioEngine.setPeerAiEnabled(peerId, peer.localAi);
         audioEngine.setPeerVolume(peerId, peer.localVolume);
         audioEngine.setPeerMuted(peerId, peer.localMuted);
@@ -1711,9 +1715,9 @@ els.toggleAiIn.addEventListener('click', () => {
   audioEngine.setGlobalIncomingAi(state.aiIncoming);
   for (const p of state.peers.values()) p.localAi = state.aiIncoming;
   els.toggleAiIn.classList.toggle('on', state.aiIncoming);
-  els.aiInState.textContent = state.aiIncoming ? 'Karşı Ses Temiz' : 'Kapalı (Ham Gelen)';
+  els.aiInState.textContent = state.aiIncoming ? 'Ekstra Filtre Açık' : 'Otomatik (Doğal)';
   renderRidersList();
-  showToast(state.aiIncoming ? 'Gelen ses AI temizleme açıldı' : 'Gelen ses AI temizleme kapatıldı');
+  showToast(state.aiIncoming ? 'Gelen sese ekstra AI temizleme açıldı' : 'Gelen ses doğal otomatik moda alındı');
 });
 
 // Phase 2 Convoy Controls

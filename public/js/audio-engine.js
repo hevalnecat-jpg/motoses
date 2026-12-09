@@ -1,49 +1,52 @@
 /**
  * MotoSes Bi-Directional AI Audio Engine
  * - Outgoing Chain: Mic -> Wind Highpass -> Hiss Lowpass -> Vocal EQ -> RNNoise v0.2 + Neural VAD Gate -> Limiter -> WebRTC
- * - Incoming Chain (Per Rider): Remote Stream -> Highpass -> Lowpass -> Vocal EQ -> RNNoise v0.2 Incoming Cleaner -> Limiter -> Per-Peer Gain -> Master
+ * - Incoming Chain (Per Rider): Remote Stream -> Rumble HP -> Vocal EQ -> RNNoise (auto: only if sender has no AI, never gated) -> Leveller -> Gain -> Master
  * - Audio Test Lab: Parallel Raw vs AI-Filtered recording & live monitor with optional 90 km/h Wind + Engine simulator
  */
 
 export const HELMET_PROFILES = {
   aggressive: {
     id: 'aggressive',
-    label: 'Agresif (Rüzgârlı / Ucuz İnterkom)',
-    shortLabel: 'Agresif AI',
-    desc: 'Açık kask, yüksek rüzgâr veya gürültülü mikrofon için maksimum filtre.',
-    highpassHz: 185,
-    lowpassHz: 3600,
-    presenceHz: 1950,
-    presenceGainDb: 4.0,
-    vadThreshold: 0.72,
-    rmsFloor: 0.0085,
-    holdFrames: 38
+    label: 'Agresif (Rüzgârlı / Açık Kask)',
+    shortLabel: 'Rüzgârlı',
+    desc: 'Açık kask, yüksek hız veya gürültülü mikrofon için en güçlü filtre.',
+    highpassHz: 150,
+    lowpassHz: 5800,
+    presenceHz: 2400,
+    presenceGainDb: 3.0,
+    vadThreshold: 0.6,
+    rmsFloor: 0.004,
+    holdFrames: 50,
+    softFloor: 0.008
   },
   standard: {
     id: 'standard',
     label: 'Standart Kask (Dengeli)',
-    shortLabel: 'Standart',
+    shortLabel: 'Dengeli',
     desc: 'Çoğu kapalı kask ve Bluetooth interkom için en dengeli ayar.',
-    highpassHz: 130,
-    lowpassHz: 4400,
-    presenceHz: 1850,
-    presenceGainDb: 3.0,
-    vadThreshold: 0.56,
-    rmsFloor: 0.0045,
-    holdFrames: 46
+    highpassHz: 110,
+    lowpassHz: 7200,
+    presenceHz: 2500,
+    presenceGainDb: 2.5,
+    vadThreshold: 0.48,
+    rmsFloor: 0.0022,
+    holdFrames: 55,
+    softFloor: 0.018
   },
   pro: {
     id: 'pro',
     label: 'Kaliteli İnterkom (Cardo / Sena)',
     shortLabel: 'Doğal HD',
     desc: 'Donanım filtreli kaliteli interkomlar için geniş ve doğal insan sesi.',
-    highpassHz: 95,
-    lowpassHz: 6200,
-    presenceHz: 1800,
+    highpassHz: 85,
+    lowpassHz: 8500,
+    presenceHz: 2600,
     presenceGainDb: 1.5,
-    vadThreshold: 0.40,
-    rmsFloor: 0.0025,
-    holdFrames: 55
+    vadThreshold: 0.38,
+    rmsFloor: 0.0014,
+    holdFrames: 62,
+    softFloor: 0.028
   }
 };
 
@@ -59,7 +62,7 @@ export class MotoAudioEngine {
     this.profileId = 'standard';
     this.mode = 'vox'; // 'vox' | 'ptt' | 'tap'
     this.aiOutgoing = true;
-    this.aiIncomingGlobal = true;
+    this.aiIncomingGlobal = false; // Auto: only cleans if sender AI is off; user can force ON per-peer or globally
     this.gateEnabled = true;
     this.muted = false;
     this.rogerBeep = true;
@@ -163,9 +166,10 @@ export class MotoAudioEngine {
         ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
         channelCount: { ideal: 1 },
         sampleRate: { ideal: 48000 },
-        echoCancellation: true,
-        autoGainControl: true,
-        noiseSuppression: false // RNNoise v0.2 outperforms browser NS by a wide margin
+        echoCancellation: true, // needed when audio plays from phone speaker
+        autoGainControl: true, // levels quiet helmet mics before the AI stage
+        noiseSuppression: false, // RNNoise v0.2 does this far better; double NS chops words
+        latency: { ideal: 0.01 }
       },
       video: false
     };
@@ -232,7 +236,8 @@ export class MotoAudioEngine {
         muted: this.muted,
         vadThreshold: this.vadOverride ?? profile.vadThreshold,
         rmsFloor: profile.rmsFloor,
-        holdFrames: profile.holdFrames
+        holdFrames: profile.holdFrames,
+        softFloor: profile.softFloor
       }
     });
 
@@ -255,11 +260,12 @@ export class MotoAudioEngine {
 
     // 5. Voice Dynamics Compressor & Safety Limiter
     this.outCompressor = this.ctx.createDynamicsCompressor();
-    this.outCompressor.threshold.value = -18;
-    this.outCompressor.knee.value = 12;
-    this.outCompressor.ratio.value = 5;
-    this.outCompressor.attack.value = 0.005;
-    this.outCompressor.release.value = 0.14;
+    // Gentle speech leveller: smooth (no pumping between words)
+    this.outCompressor.threshold.value = -22;
+    this.outCompressor.knee.value = 14;
+    this.outCompressor.ratio.value = 3.2;
+    this.outCompressor.attack.value = 0.004;
+    this.outCompressor.release.value = 0.28;
 
     // 6. Processed output MediaStream for WebRTC
     this.outDest = this.ctx.createMediaStreamDestination();
@@ -368,7 +374,8 @@ export class MotoAudioEngine {
         muted: this.muted,
         vadThreshold: this.vadOverride ?? profile.vadThreshold,
         rmsFloor: profile.rmsFloor,
-        holdFrames: profile.holdFrames
+        holdFrames: profile.holdFrames,
+        softFloor: profile.softFloor
       });
     }
   }
@@ -391,24 +398,42 @@ export class MotoAudioEngine {
     audioEl.play().catch(() => {});
 
     const source = this.ctx.createMediaStreamSource(remoteStream);
-    const aiOn = this.aiIncomingGlobal;
+    const rec = {
+      audioEl,
+      source,
+      highpass: null,
+      lowpass: null,
+      presence: null,
+      worklet: null,
+      compressor: null,
+      gain: null,
+      volume: 1.0,
+      muted: false,
+      aiEnabled: this.aiIncomingGlobal,
+      // Sender already ran RNNoise + gate on their phone (default for MotoSes users).
+      // Running a 2nd RNNoise pass on clean Opus speech only adds artifacts, so we bypass it.
+      senderClean: true
+    };
+    const aiOn = this._peerAiActive(rec);
 
+    // Only rumble removal on incoming — keep full speech band for intelligibility
     const highpass = this.ctx.createBiquadFilter();
     highpass.type = 'highpass';
-    highpass.frequency.value = aiOn ? 125 : 35;
-    highpass.Q.value = 0.75;
+    highpass.frequency.value = aiOn ? 110 : 70;
+    highpass.Q.value = 0.7;
 
     const lowpass = this.ctx.createBiquadFilter();
     lowpass.type = 'lowpass';
-    lowpass.frequency.value = aiOn ? 4600 : 18000;
+    lowpass.frequency.value = aiOn ? 7500 : 12000;
     lowpass.Q.value = 0.7;
 
     const presence = this.ctx.createBiquadFilter();
     presence.type = 'peaking';
-    presence.frequency.value = 1850;
-    presence.Q.value = 1.1;
-    presence.gain.value = aiOn ? 2.5 : 0;
+    presence.frequency.value = 2500;
+    presence.Q.value = 0.9;
+    presence.gain.value = 2.0; // helmet speakers lose consonant clarity
 
+    // Incoming cleaner: RNNoise only (never gates, never cuts words)
     const worklet = new AudioWorkletNode(this.ctx, 'motoses-rnnoise-processor', {
       numberOfInputs: 1,
       numberOfOutputs: 1,
@@ -417,10 +442,7 @@ export class MotoAudioEngine {
         role: 'incoming',
         wasmBytes: this.wasmBytes,
         aiEnabled: aiOn,
-        gateEnabled: aiOn,
-        vadThreshold: 0.28,
-        rmsFloor: 0.0022,
-        holdFrames: 55
+        gateEnabled: false
       }
     });
 
@@ -432,11 +454,11 @@ export class MotoAudioEngine {
     };
 
     const compressor = this.ctx.createDynamicsCompressor();
-    compressor.threshold.value = -16;
-    compressor.knee.value = 10;
-    compressor.ratio.value = 4.5;
-    compressor.attack.value = 0.005;
-    compressor.release.value = 0.14;
+    compressor.threshold.value = -20;
+    compressor.knee.value = 12;
+    compressor.ratio.value = 3;
+    compressor.attack.value = 0.004;
+    compressor.release.value = 0.3;
 
     const gain = this.ctx.createGain();
     gain.gain.value = 1.0;
@@ -449,19 +471,28 @@ export class MotoAudioEngine {
     compressor.connect(gain);
     gain.connect(this.masterGain);
 
-    this.peers.set(peerId, {
-      audioEl,
-      source,
-      highpass,
-      lowpass,
-      presence,
-      worklet,
-      compressor,
-      gain,
-      volume: 1.0,
-      muted: false,
-      aiEnabled: aiOn
-    });
+    Object.assign(rec, { highpass, lowpass, presence, worklet, compressor, gain });
+    this.peers.set(peerId, rec);
+  }
+
+  _peerAiActive(rec) {
+    return Boolean(rec.aiEnabled || !rec.senderClean);
+  }
+
+  _applyPeerAi(rec) {
+    const on = this._peerAiActive(rec);
+    const now = this.ctx ? this.ctx.currentTime : 0;
+    rec.highpass.frequency.setTargetAtTime(on ? 110 : 70, now, 0.02);
+    rec.lowpass.frequency.setTargetAtTime(on ? 7500 : 12000, now, 0.02);
+    rec.worklet.port.postMessage({ type: 'config', aiEnabled: on, gateEnabled: false });
+  }
+
+  /** Called when a rider reports whether their own outgoing AI filter is on. */
+  setPeerSenderClean(peerId, clean) {
+    const rec = this.peers.get(peerId);
+    if (!rec) return;
+    rec.senderClean = Boolean(clean);
+    this._applyPeerAi(rec);
   }
 
   detachRemotePeer(peerId) {
@@ -494,15 +525,7 @@ export class MotoAudioEngine {
     const rec = this.peers.get(peerId);
     if (!rec) return;
     rec.aiEnabled = Boolean(enabled);
-    const now = this.ctx ? this.ctx.currentTime : 0;
-    rec.highpass.frequency.setTargetAtTime(rec.aiEnabled ? 125 : 35, now, 0.02);
-    rec.lowpass.frequency.setTargetAtTime(rec.aiEnabled ? 4600 : 18000, now, 0.02);
-    rec.presence.gain.setTargetAtTime(rec.aiEnabled ? 2.5 : 0, now, 0.02);
-    rec.worklet.port.postMessage({
-      type: 'config',
-      aiEnabled: rec.aiEnabled,
-      gateEnabled: rec.aiEnabled
-    });
+    this._applyPeerAi(rec);
   }
 
   setPeerVolume(peerId, volume) {
