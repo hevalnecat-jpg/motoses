@@ -812,6 +812,179 @@
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
 }
 
+/* ---------- Gece / Gündüz (Night / Day) Map Theme Switcher & Daylight Theme ---------- */
+
+.map-theme-pills {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 11px;
+  background: rgba(15, 19, 26, 0.9);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+  transition: bottom 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+}
+
+.convoy-map-card.has-passive-banner .map-theme-pills {
+  bottom: 70px;
+}
+
+.map-theme-pill {
+  min-height: 31px;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.map-theme-pill.active {
+  background: #252f3f;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+/* Gündüz (Daylight / Direct Sunlight) Map Mode Overrides */
+.convoy-map-card.map-day {
+  background: #e8eef4;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.convoy-map-card.map-day .convoy-map-canvas {
+  background-color: #e8eef4;
+  background-image: radial-gradient(circle at 50% 50%, rgba(15, 23, 42, 0.07) 1px, transparent 1px);
+}
+
+.convoy-map-card.map-day .convoy-map-canvas .leaflet-tile-pane {
+  filter: brightness(101%) contrast(104%) saturate(108%);
+}
+
+.convoy-map-card.map-day .convoy-map-canvas .leaflet-control-attribution {
+  background: rgba(255, 255, 255, 0.86) !important;
+  color: #475569 !important;
+}
+
+.convoy-map-card.map-day .convoy-map-canvas .leaflet-control-attribution a {
+  color: #0f172a !important;
+}
+
+.convoy-map-card.map-day .map-hud-btn {
+  background: rgba(255, 255, 255, 0.93);
+  border-color: rgba(15, 23, 42, 0.18);
+  color: #334155;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
+}
+
+.convoy-map-card.map-day .map-hud-btn.active {
+  background: #ea580c;
+  border-color: #c2410c;
+  color: #ffffff;
+}
+
+.convoy-map-card.map-day .map-hud-btn.sim-on {
+  background: #ecfdf5;
+  border-color: #059669;
+  color: #047857;
+}
+
+.convoy-map-card.map-day .map-zoom-btn {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(15, 23, 42, 0.2);
+  color: #0f172a;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.18);
+}
+
+.convoy-map-card.map-day .map-theme-pills {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(15, 23, 42, 0.2);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.18);
+}
+
+.convoy-map-card.map-day .map-theme-pill {
+  color: #475569;
+}
+
+.convoy-map-card.map-day .map-theme-pill.active {
+  background: #ea580c;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(234, 88, 12, 0.32);
+}
+
+.convoy-map-card.map-day .map-pin-core {
+  border-color: #ffffff;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.35);
+}
+
+.convoy-map-card.map-day .map-rider-pin.is-self .map-pin-core {
+  box-shadow: 0 0 0 2.5px #0f172a, 0 4px 12px rgba(15, 23, 42, 0.42);
+}
+
+.convoy-map-card.map-day .map-pin-callout {
+  background: rgba(255, 255, 255, 0.96);
+  border: 1.5px solid rgba(5, 150, 105, 0.55);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.2);
+}
+
+.convoy-map-card.map-day .map-rider-pin.leader .map-pin-callout {
+  border-color: rgba(234, 88, 12, 0.78);
+}
+
+.convoy-map-card.map-day .map-rider-pin.tail .map-pin-callout {
+  border-color: rgba(220, 38, 38, 0.78);
+}
+
+.convoy-map-card.map-day .map-pin-role {
+  color: #047857;
+}
+
+.convoy-map-card.map-day .map-rider-pin.leader .map-pin-role {
+  color: #c2410c;
+}
+
+.convoy-map-card.map-day .map-rider-pin.tail .map-pin-role {
+  color: #b91c1c;
+}
+
+.convoy-map-card.map-day .map-pin-name {
+  color: #1e293b;
+  font-weight: 600;
+}
+
+.convoy-map-card.map-day .map-axis-span-pill {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: #059669;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.22);
+}
+
+.convoy-map-card.map-day .map-axis-span-pill.stretched {
+  border-color: #ea580c;
+}
+
+.convoy-map-card.map-day .map-axis-span-pill.warning {
+  background: #fef2f2;
+  border-color: #dc2626;
+}
+
+.convoy-map-card.map-day .axis-pill-title {
+  color: #475569;
+}
+
+.convoy-map-card.map-day .axis-pill-val {
+  color: #0f172a;
+}
+
 /* ---------- 4. 1D Linear Convoy Distance Axis HUD ---------- */
 
 .convoy-axis-card {
