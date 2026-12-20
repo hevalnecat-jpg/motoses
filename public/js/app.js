@@ -94,6 +94,7 @@ const els = {
   convoyMapCard: document.getElementById('convoy-map-card'),
   convoyMapCanvas: document.getElementById('convoy-map-canvas'),
   mapCamPills: document.getElementById('map-cam-pills'),
+  mapThemePills: document.getElementById('map-theme-pills'),
   cockpitSimToggleBtn: document.getElementById('cockpit-sim-toggle-btn'),
   mapFullscreenBtn: document.getElementById('map-fullscreen-btn'),
   mapFullscreenLabel: document.getElementById('map-fullscreen-label'),
@@ -168,6 +169,7 @@ const state = {
 
   // Phase 2 Convoy State
   trackingActive: true,
+  mapTheme: 'night', // 'night' | 'day'
   hasHardwareGpsFix: false,
   geoPermissionError: '',
   watchId: null,
@@ -736,6 +738,7 @@ function switchCockpitTab(tabId) {
 function ensureMapInitialized() {
   if (mapView) return;
   mapView = new ConvoyMapView(els.convoyMapCanvas, {
+    theme: state.mapTheme,
     onCameraModeChange(mode) {
       for (const btn of els.mapCamPills.querySelectorAll('.map-hud-btn')) {
         btn.classList.toggle('active', btn.dataset.cam === mode);
@@ -745,6 +748,32 @@ function ensureMapInitialized() {
       mapView.focusRider(riderId);
     }
   });
+}
+
+function setMapTheme(theme, announce = true) {
+  const next = theme === 'day' ? 'day' : 'night';
+  state.mapTheme = next;
+  localStorage.setItem('motoses_map_theme', next);
+
+  const isDay = next === 'day';
+  els.convoyMapCard.classList.toggle('map-day', isDay);
+
+  if (els.mapThemePills) {
+    for (const btn of els.mapThemePills.querySelectorAll('[data-map-theme]')) {
+      const active = btn.dataset.mapTheme === next;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-checked', String(active));
+    }
+  }
+
+  if (mapView) {
+    mapView.setTheme(next);
+  }
+
+  if (announce) {
+    haptic(16);
+    showToast(isDay ? 'Gündüz haritası aktif (güneş ışığı modu)' : 'Gece haritası aktif (karanlık mod)');
+  }
 }
 
 // ---------- UI Rendering (Voice + Convoy) ----------
@@ -1041,6 +1070,7 @@ function renderConvoyUI(snapshot) {
   els.trackingMasterToggle.classList.toggle('passive', !isAct);
   els.trackingMasterToggle.setAttribute('aria-pressed', String(isAct));
   els.mapPassiveBanner.classList.toggle('hidden', isAct);
+  els.convoyMapCard.classList.toggle('has-passive-banner', !isAct);
 
   if (!isAct) {
     els.masterToggleTitle.textContent = 'KONUM TAKİBİ: PASİF';
@@ -1772,6 +1802,14 @@ els.mapCamPills.addEventListener('click', (ev) => {
   mapView.setCameraMode(btn.dataset.cam, true);
 });
 
+if (els.mapThemePills) {
+  els.mapThemePills.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('[data-map-theme]');
+    if (!btn || btn.dataset.mapTheme === state.mapTheme) return;
+    setMapTheme(btn.dataset.mapTheme, true);
+  });
+}
+
 els.mapFullscreenBtn.addEventListener('click', () => toggleMapFullscreen());
 els.mapZoomInBtn.addEventListener('click', () => mapView && mapView.zoomIn());
 els.mapZoomOutBtn.addEventListener('click', () => mapView && mapView.zoomOut());
@@ -1908,6 +1946,7 @@ async function initApp() {
   const savedProfile = localStorage.getItem('motoses_profile') || 'standard';
   const savedBeep = localStorage.getItem('motoses_beep');
   const savedTracking = localStorage.getItem('motoses_tracking');
+  const savedMapTheme = localStorage.getItem('motoses_map_theme');
 
   if (savedName) els.riderNameInput.value = savedName;
   if (HELMET_PROFILES[savedProfile]) syncProfileButtons(savedProfile);
@@ -1920,6 +1959,9 @@ async function initApp() {
   if (savedTracking === '0') {
     state.trackingActive = false;
     syncLobbyTrackingButtons(false);
+  }
+  if (savedMapTheme === 'day' || savedMapTheme === 'night') {
+    setMapTheme(savedMapTheme, false);
   }
 
   let inviteCode = '';
