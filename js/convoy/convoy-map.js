@@ -33,6 +33,7 @@ export class ConvoyMapView {
     this.container = containerEl;
     this.onCameraModeChange = options.onCameraModeChange || null;
     this.onRiderSelect = options.onRiderSelect || null;
+    this.theme = options.theme === 'day' ? 'day' : 'night';
 
     this.map = null;
     this.cameraMode = 'convoy'; // 'convoy' | 'leader' | 'self' | 'free'
@@ -53,6 +54,13 @@ export class ConvoyMapView {
     this.rafId = null;
 
     this._initMap();
+  }
+
+  setTheme(theme) {
+    this.theme = theme === 'day' ? 'day' : 'night';
+    if (this.latestSnapshot) {
+      this._updateAxisDecorations(this.latestSnapshot);
+    }
   }
 
   _initMap() {
@@ -363,15 +371,24 @@ export class ConvoyMapView {
       return;
     }
 
-    let lineColor = '#ff6b1a';
+    const isDay = this.theme === 'day';
+    let lineColor = isDay ? '#ea580c' : '#ff6b1a';
     if (line.spanStatus === 'warning') {
-      lineColor = '#ef4444';
+      lineColor = isDay ? '#dc2626' : '#ef4444';
     } else if (line.spanStatus === 'compact') {
-      lineColor = '#10b981';
+      lineColor = isDay ? '#059669' : '#10b981';
     }
 
-    this.axisHaloLine.setStyle({ color: lineColor });
-    this.axisMainLine.setStyle({ color: lineColor });
+    this.axisHaloLine.setStyle({
+      color: lineColor,
+      weight: isDay ? 11 : 10,
+      opacity: isDay ? 0.26 : 0.2
+    });
+    this.axisMainLine.setStyle({
+      color: lineColor,
+      weight: isDay ? 4 : 3.5,
+      opacity: isDay ? 0.98 : 0.95
+    });
 
     // Midpoint Span Badge on the Leader <-> En Gerideki line
     const midHtml = `
@@ -452,6 +469,8 @@ export class ConvoyMapView {
         }
 
         // Update perpendicular projection connectors for intermediate riders
+        const isDay = this.theme === 'day';
+        const tickColor = isDay ? '#059669' : '#10b981';
         this.projectionLayerGroup.clearLayers();
         for (const p of snap.participants) {
           if (p.isTail) continue;
@@ -472,9 +491,9 @@ export class ConvoyMapView {
                 [proj.projLat, proj.projLon]
               ],
               {
-                color: '#10b981',
-                weight: 1.5,
-                opacity: 0.45,
+                color: tickColor,
+                weight: isDay ? 2 : 1.5,
+                opacity: isDay ? 0.62 : 0.45,
                 dashArray: '3 4',
                 interactive: false
               }
@@ -482,9 +501,9 @@ export class ConvoyMapView {
           }
           L.circleMarker([proj.projLat, proj.projLon], {
             radius: 3.5,
-            color: '#0b0d10',
+            color: isDay ? '#ffffff' : '#0b0d10',
             weight: 1.5,
-            fillColor: '#10b981',
+            fillColor: tickColor,
             fillOpacity: 0.95,
             interactive: false
           }).addTo(this.projectionLayerGroup);
@@ -523,7 +542,7 @@ export class ConvoyMapView {
         const bounds = L.latLngBounds(active.map((r) => [r.lat, r.lon]));
         this.map.fitBounds(bounds, {
           paddingTopLeft: [68, 92],
-          paddingBottomRight: [68, 68],
+          paddingBottomRight: [68, 92],
           maxZoom: 16.5,
           animate: true,
           duration: 0.55
